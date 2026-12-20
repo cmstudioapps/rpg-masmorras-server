@@ -7,6 +7,120 @@ mudança, não só o que foi feito.
 
 ---
 
+## 2026-12-20 (parte 18) — HUD mobile sem atropelo + tropa guardável na masmorra com cinema pra todo mundo
+
+Print do Caio no celular: chip de time, botão de call e chip de
+servidor empilhados à direita, **sobre os botões de magia/ação**,
+tapando uns aos outros.
+
+**Medido antes** (retângulos reais, pior caso: 3 magias, usar e
+levantar visíveis, time aberto, call, servidor): em 915×412,
+time×magia2, call×magia1/2 e servidor×magia1; em 740×360, até o
+sozinho no global já tinha servidor×magia2, e com time+call eram
+6 colisões, incluindo servidor×ATACAR. Conta também invadia
+bossbar e HUD do duelo.
+
+**O que foi feito (HUD):**
+
+- Chips online saíram da direita e viraram **coluna compacta à
+  esquerda**, abaixo do chip do exército (espaço que estava livre
+  entre exército e analógico): conta (nome+ping+sair; "progresso
+  salvo" recolhe no celular), time, call, servidor. Altura total
+  ~145px — termina antes do analógico nos dois tamanhos.
+- Lista do time aberta vira **painel ao lado do chip**, pra coluna
+  nunca crescer até o analógico.
+- HUD do duelo, espectador e convite (centro da tela) deslocados
+  pra direita da coluna e compactos, sem invadir chips nem magias.
+- Chip do exército com teto de largura (não invade a bossbar) e
+  texto curto ("na base — chamar"); avisos (toasts) à direita do
+  analógico, sem tapar ele nem o LEVANTAR.
+
+**Medido depois:** zero sobreposições e nada fora da tela em
+915×412 e 740×360 nos estados sozinho no global, time+call,
+masmorra com bossbar, duelo e sala desta rede (fluxo real, dois
+aparelhos) — `e2e-hud-mobile.js`, prints em `shots-hud-mobile/`.
+
+**Tropa guardável dentro da masmorra (pedido extra do Caio):**
+
+- Mesmo gesto do lobby, agora na ida: chip do exército, botão
+  LEVANTAR sem cadáver por perto (rótulo vira guardar/chamar
+  tropa) ou tecla do Levantar Servo sem cadáver guardam/chamam o
+  esquadrão. Botão só em contexto: perto de cadáver ele volta a
+  ser LEVANTAR.
+- Guardada, a tropa sai de campo de verdade: não anda, não ataca,
+  não é mirada e **não apanha** — morte permanente continua sendo
+  só em combate real. Esquadrão e save intactos (`servants` não
+  muda); chamar traz de volta em formação no portalzinho roxo.
+  Ida nova e volta ao lobby sempre começam com a tropa a postos.
+- Em time, os outros veem: fantasmas somem/voltam pela
+  presença/relay de servos de sempre (serialização vazia quando
+  guardada), host e convidado.
+
+**Cinema pra todo mundo:** guardar/chamar (lobby e masmorra) foca
+a câmera em quem fez o gesto — zoom ~1,34, letterbox, anel e luz
+roxa por ~1,1 s, **sem travar o jogo** (input e combate seguem).
+O momento atravessa como `acao:"tropa"` (lobby pela exceção do
+relay, masmorra pelo relay da instância, sala desta rede pelo
+canal direto) e cada aparelho toca a animação focando no autor,
+com o nome dele no aviso. `prefers-reduced-motion` pula
+zoom/letterbox e mantém só o aviso visual.
+
+**Testes:** `npm test` inteiro verde, incluindo o novo
+`test/tropa-guardada.js` (momento atravessa no lobby carimbado,
+não vaza pra masmorra, cena disfarçada recusada). E2E dois
+jogadores (`e2e-tropa-guardada.js`) verde: cinema nos dois no
+lobby (chamar e dispensar), time entra na masmorra, convidada
+guarda (fantasmas somem no host, cinema no host, servo guardado
+não apanha, esquadrão intacto), chama de volta, host guarda e
+chama com a convidada vendo tudo. Prints em
+`shots-tropa-guardada/`.
+
+## 2026-12-20 (parte 17) — ping de global na mesma Wi-Fi, sem aviso
+
+Print do Caio dentro do servidor de rede do Speyci, mesma Wi-Fi:
+**ping 142–155 ms** (ping de global), modal prometendo "ping de rede
+local" e nenhum aviso. A ligação direta WebRTC não tinha fechado e o
+tráfego caiu no relay em silêncio.
+
+**Por que não fecha entre dois celulares na mesma Wi-Fi:** candidato
+host no Android vem ofuscado (nome `.local`, resolvido por multicast —
+roteador que bloqueia multicast ou isola clientes mata esse caminho) e
+o candidato via STUN aponta pro IP público da casa, que exige o
+roteador fazer hairpin de volta pra dentro — muito roteador doméstico
+não faz. Sem TURN (decisão registrada), esses dois furos juntos =
+reserva. E o código piorava: um STUN só, par preso em "connecting"
+sem ninguém mexer até o navegador declarar "failed" (meio minuto ou
+nunca), e o "chama" repetido do outro lado derrubando negociação
+jovem que estava fechando.
+
+**O que foi feito:**
+
+- Negociação robusta: STUN de três operadores (Google, Cloudflare,
+  Nextcloud), `iceCandidatePoolSize`, `bundlePolicy: max-bundle`,
+  watchdog no ciclo de sincronização — 7 s sem fechar, quem oferece
+  reinicia o ICE; 16 s (ou 6 s desconectado), derruba e renegocia do
+  zero, teto de 4 tentativas por par. "Chama" não mata par com menos
+  de 6 s.
+- Estado REAL da ligação (`sozinho|ligando|direta|reserva`): direta
+  só com canal seguro aberto. Modal, botão do HUD e título do ping
+  leem daí — nada promete ping local antes de fechar (chegada e
+  convite também pararam de prometer).
+- Caiu na reserva: aviso em português simples ("A ligação direta não
+  fechou nesta Wi-Fi, recruta — … o ping segue o do mundo lá fora"),
+  modal mostra o mesmo com botão **TENTAR A LIGAÇÃO DIRETA DE NOVO**
+  sem sair da sala, HUD diz "ping pelo mundo lá fora". Se fechar
+  depois, avisa que fechou e o ping zera pra medir o canal direto.
+- Diagnóstico sem endereço: tipos de candidato tentados
+  (`cand_host/srflx/…`) e estado da ligação no `__onl.estado()`.
+
+**Testes:** garantias novas em `test/rede-adaptativa.js`; E2E dois
+aparelhos (`e2e-ligacao-direta.js`) verde no caminho que este
+ambiente permite (UDP bloqueado na VM = reserva): aviso no modal e
+HUD, tentar de novo renegocia sem sair, voltar pro global intacto.
+Canal direto fechando com ping baixo só a Wi-Fi real confirma — se
+ainda cair na reserva lá, o jogo agora diz isso na cara em vez de
+fingir, e o diagnóstico mostra quais caminhos foram tentados.
+
 ## 2026-12-20 (parte 16) — criar a sala leva o jogador pra dentro (transição)
 
 Correção do Caio logo depois da parte 15, com print do modal:

@@ -2059,7 +2059,8 @@ function tratarRelay(j, msg) {
      * pra quem está no lobby de verdade (sem instância/duelo e com
      * presença no lobby), carimbado como o resto do relay. */
     const dados = (msg.dados && typeof msg.dados === 'object') ? msg.dados : {};
-    if (msg.type === 'acao' && (msg.acao === 'visual' || msg.acao === 'magia') &&
+    if (msg.type === 'acao' && (msg.acao === 'visual' || msg.acao === 'magia' ||
+        msg.acao === 'tropa') &&
         dados.cena === 'lobby') {
       if (!dadosValidos(j, msg, RELAY_MAX_BYTES)) return;
       const saida = { type: 'acao', de: j.token, nome: j.nome,

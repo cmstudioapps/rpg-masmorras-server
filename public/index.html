@@ -321,6 +321,9 @@
   .letterbox{position:absolute;left:0;right:0;height:0;background:#000;z-index:8;transition:height .7s cubic-bezier(.6,0,.2,1);pointer-events:none}
   .letterbox.top{top:0}.letterbox.bottom{bottom:0}
   body.cutscene .letterbox{height:11%}
+  /* momento cinema da tropa (guardar/chamar): letterbox sem esconder
+     HUD nem travar o jogo — só a moldura e o zoom da câmera */
+  body.tropa-cinema .letterbox{height:9%;transition-duration:.45s}
   .cut-title{position:absolute;left:0;right:0;bottom:15%;z-index:8;text-align:center;pointer-events:none;
     opacity:0;transform:translateY(18px);transition:opacity .6s ease,transform .6s ease;padding:0 20px}
   .cut-title.show{opacity:1;transform:none}
@@ -911,7 +914,10 @@
     body.is-touch .loadout{display:none}
     /* celular: loadout some, então o exército sobe pro canto livre */
     body.is-touch .hud-base{left:6px;right:6px;bottom:auto;top:54px;justify-content:flex-start}
-    body.is-touch .servants{padding:3px 9px;font-size:11.5px;min-height:34px}
+    /* teto de largura: texto longo do exército não invade a bossbar
+       (centro, top:50px) nem a coluna de chips online abaixo dele */
+    body.is-touch .servants{padding:3px 9px;font-size:11.5px;min-height:34px;
+      max-width:min(196px,34vw);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
     body.is-touch .bossbar{top:50px;bottom:auto;width:44%}
     body.is-touch .bossbar .bname{font-size:14px;margin-bottom:3px}
     body.is-touch .bossbar .track{height:12px}
@@ -932,7 +938,8 @@
     body.is-touch .cut-title .big{font-size:min(40px,10.5dvh)}
     body.is-touch .cut-title .epithet{font-size:14px}
     body.is-touch .skip-btn{right:10px;bottom:13%;min-height:38px;padding:7px 15px}
-    body.is-touch .toasts{left:8px;bottom:8px;max-width:42%}
+    /* avisos à direita do analógico, sem tapar ele nem o LEVANTAR */
+    body.is-touch .toasts{left:132px;bottom:8px;max-width:180px}
     body.is-touch .toast{font-size:12.5px;padding:5px 10px}
     /* painéis cabem na altura baixa */
     body.is-touch .overlay{padding:8px}
@@ -2565,10 +2572,59 @@ var servosChamados = false;
 var servoChamadaCd = 0;
 try{ servosChamados = window.localStorage.getItem(SERVOS_CHAMADOS_KEY) === "1"; }catch(e){}
 function areaSegura(){ return scene === "lobby" || scene === "biblioteca"; }
+/* ===== guardar a tropa DENTRO da masmorra (Caio, 2026-12-20) =====
+ * Mesmo gesto do lobby, agora na ida: o esquadrão some do campo
+ * (não anda, não ataca, não é mirado, não apanha — morte permanente
+ * continua sendo só em combate de verdade) e volta quando o dono
+ * chama, em formação ao redor dele. Esquadrão e save intactos:
+ * servants não muda, só a presença em campo. Vale por ida: entrar
+ * na masmorra ou voltar ao lobby sempre começa com a tropa a postos. */
+var tropaOculta = false;
 function visibleServants(){
   if (areaSegura())
     return servosChamados ? servants.slice(0, LOBBY_SERVO_VISUAL_MAX) : [];
+  if (tropaOculta && scene !== "duelo") return [];
   return servants;
+}
+/* momento cinema: câmera foca em quem guardou/chamou, zoom + letterbox
+ * + luz roxa por ~1,1 s, SEM travar o jogo (estado segue playing).
+ * Quem recebe pelo online chama a mesma função com o nome do outro:
+ * todo mundo vê a animação, host e convidado, lobby e masmorra. */
+var tropaFx = null;
+function tropaCinema(x, y, chamando, nome){
+  if (state !== "playing" || !player) return;
+  ringFx(x, y + 8, 88, "#b78cff", 0.6);
+  soulParticles(x, y + 8, "#b78cff", 22);
+  if (nome)
+    floater(x, y - 78, nome + (chamando ? " chamou a tropa!" : " guardou a tropa"),
+            "#d9c2ff", 19);
+  var reduzido = false;
+  try{ reduzido = window.matchMedia("(prefers-reduced-motion: reduce)").matches; }catch(e){}
+  if (reduzido || intimidateFx || grab || qte || sacrificeFx) return;
+  tropaFx = { t:0, dur:1.15, x:x, y:y, chamando:!!chamando };
+  document.body.classList.add("tropa-cinema");
+  screenFlash("#3a1a6e", 0.16);
+}
+function anunciarTropaMomento(chamando){
+  tropaCinema(player.x, player.y, chamando, null);
+  if (window.__onlTropaMomento) window.__onlTropaMomento(chamando);
+}
+function alternarTropaMasmorra(){
+  if (areaSegura() || scene === "duelo" || !servants.length) return false;
+  tropaOculta = !tropaOculta;
+  if (tropaOculta){
+    servants.forEach(function(s){ soulParticles(s.x, s.y + 8, "#b78cff", 10); });
+    SFX.pickup();
+    floater(player.x, player.y - 72,
+      "Tropa guardada — escondida ninguém morre", "#d9c2ff", 19);
+  } else {
+    placeServants(true); /* voltam no portalzinho roxo, em formação */
+    SFX.raise();
+    floater(player.x, player.y - 72, "Exército a postos!", "#b78cff", 20);
+  }
+  anunciarTropaMomento(!tropaOculta);
+  updateHUD();
+  return true;
 }
 function alternarServosChamados(){
   if (!areaSegura()) return;
@@ -2588,6 +2644,7 @@ function alternarServosChamados(){
     SFX.pickup();
     floater(player.x, player.y - 72, "Exército dispensado", "#d9c2ff", 19);
   }
+  anunciarTropaMomento(servosChamados);
   updateHUD();
 }
 function saveServants(){
@@ -2664,6 +2721,7 @@ function placeServants(withPortal){
   if (servants.length) saveServants();
 }
 function loadLobby(announce){
+  tropaOculta = false;
   mergeGuarded(); /* esquadrão + guardados: exército inteiro no lobby */
   scene = "lobby"; setWorld("lobby"); roomIdx = 0; runSnapshot = null;
   clearEntities();
@@ -2689,6 +2747,7 @@ function enterDungeon(id, opts){
     return false;
   }
   splitSquad(opts.selectedIds || null);
+  tropaOculta = false; /* ida nova começa com o esquadrão a postos */
   scene = id;
   runSnapshot = { gold:player.gold, potions:player.potions, mats:{} };
   for (var k in player.materials) runSnapshot.mats[k] = player.materials[k];
@@ -2967,6 +3026,20 @@ function updateServoButton(){
       : "Chamar teu exército de " + armySize() + " servo(s) pro teu lado");
     return;
   }
+  /* na masmorra, sem cadáver por perto, o mesmo botão guarda/chama a
+   * tropa (perto de cadáver ele volta a ser LEVANTAR) */
+  if (state === "playing" && scene !== "duelo" && servants.length &&
+      !(typeof nearestCorpse === "function" && nearestCorpse(servoCastRange()))){
+    btn.classList.add("show", "ready");
+    btn.classList.remove("no-mana", "locked");
+    var rotuloM = tropaOculta ? "chamar tropa" : "guardar tropa";
+    if (el.servoLabel && el.servoLabel.textContent !== rotuloM)
+      el.servoLabel.textContent = rotuloM;
+    btn.setAttribute("aria-label", tropaOculta
+      ? "Chamar o esquadrão de volta pro teu lado"
+      : "Guardar o esquadrão: some do campo e ninguém morre escondido");
+    return;
+  }
   var near = state === "playing" && !grab && !qte &&
              typeof nearestCorpse === "function" && !!nearestCorpse(servoCastRange());
   btn.classList.toggle("show", near);
@@ -3054,20 +3127,26 @@ function updateHUD(){
   var foraDeVista = segura && servosChamados
     ? Math.max(0, servants.length - LOBBY_SERVO_VISUAL_MAX) : 0;
   var exercitoTxt = String(totalExercito) +
-    (naBase ? " · na base — toca pra chamar"
+    (naBase ? " · na base — chamar"
+     : !segura && tropaOculta ? " · guardado — chamar"
+     : !segura && servants.length ? " · " + servants.length + " contigo — guardar"
      : guardados ? " · " + servants.length + " contigo, " + guardados + " guardado(s)"
      : foraDeVista ? " · " + LOBBY_SERVO_VISUAL_MAX + " à vista, " +
                      foraDeVista + " guardado(s)" : "");
   if (el.servantsNum.textContent !== exercitoTxt)
     el.servantsNum.textContent = exercitoTxt;
-  el.servantsBox.classList.toggle("chamar", naBase);
+  el.servantsBox.classList.toggle("chamar", naBase || (!segura && tropaOculta));
   el.servantsBox.title = naBase
     ? "Teu exército está guardado na base. Toca aqui (ou segura " +
       keyLabel("servo") + ") pra chamar a tropa pro teu lado."
     : segura
     ? "Exército a postos. Toca pra dispensar e deixar o lobby limpo." +
       (foraDeVista ? " Só " + LOBBY_SERVO_VISUAL_MAX + " ficam à vista (performance)." : "")
-    : "Teu exército de servos";
+    : tropaOculta
+    ? "Esquadrão guardado dentro da masmorra: escondido ninguém morre. " +
+      "Toca pra chamar de volta pro teu lado."
+    : "Esquadrão contigo na masmorra. Toca pra guardar a tropa " +
+      "(some do campo, ninguém morre escondido) e toca de novo pra chamar.";
 }
 
 /* ============================== painéis ============================== */
@@ -6284,11 +6363,7 @@ document.addEventListener("click", function(e){
 document.getElementById("servantsBox").addEventListener("click", function(){
   initAudio();
   if (state !== "playing") return;
-  if (!areaSegura()){
-    floater(player.x, player.y - 72,
-      "Na masmorra o esquadrão já está contigo", "#d9c2ff", 17);
-    return;
-  }
+  if (!areaSegura()){ alternarTropaMasmorra(); return; }
   alternarServosChamados();
 });
 document.getElementById("pauseBtn").addEventListener("click", function(){
@@ -6433,6 +6508,14 @@ function tryRaiseServant(){
     if (servoChamadaCd > 0) return;
     servoChamadaCd = 0.45;
     alternarServosChamados();
+    return;
+  }
+  /* masmorra sem cadáver por perto: a tecla guarda/chama a tropa */
+  if (scene !== "duelo" && servants.length &&
+      !nearestCorpse(servoCastRange())){
+    if (servoChamadaCd > 0) return;
+    servoChamadaCd = 0.45;
+    alternarTropaMasmorra();
     return;
   }
   if (!player.spells.servo){
@@ -7069,7 +7152,7 @@ function snapCamera(){
 }
 function updateCamera(dt){
   if (state === "intro" || state === "cutscene" || intimidateFx ||
-      grab || qte || sacrificeFx || summonSlowFx) return;
+      grab || qte || sacrificeFx || summonSlowFx || tropaFx) return;
   if (typeof onlEspectador !== "undefined" && onlEspectador) return;
   var f = followCamPos();
   var k = 1 - Math.pow(0.0018, dt); /* lerp suave, independente de fps */
@@ -8479,6 +8562,23 @@ function update(dt, realDt){
       snapCamera();
     }
   }
+  /* cinema da tropa: zoom no dono do gesto e volta suave pro follow,
+   * sem travar input nem combate */
+  if (tropaFx && state === "playing"){
+    tropaFx.t += dt;
+    var tp2 = clamp(tropaFx.t / tropaFx.dur, 0, 1);
+    var zoomT = tp2 < 0.35 ? tp2 / 0.35 : 1 - (tp2 - 0.35) / 0.65;
+    var easeT = zoomT * zoomT * (3 - 2 * zoomT);
+    var cpT = projPoint(tropaFx.x, tropaFx.y), folT = followCamPos();
+    cam.x = folT.x + (cpT.x - folT.x) * easeT * 0.85;
+    cam.y = folT.y + (cpT.y - 24 - folT.y) * easeT * 0.85;
+    cam.zoom = 1 + 0.34 * easeT;
+    clampCam();
+    if (tp2 >= 1){
+      tropaFx = null;
+      document.body.classList.remove("tropa-cinema");
+    }
+  }
   ambientParticles(dt);
   if (scene === "biblioteca" && state !== "menu" && state !== "intro") updateFairies(dt);
   if (state === "intro"){
@@ -9651,10 +9751,11 @@ function separate(list){
 function pickTarget(e){
   e.aggroT = Math.max(0, (e.aggroT || 0) - 1/60);
   if (e.aggroT > 0 && e.aggroTarget && !e.aggroTarget.dead &&
-      (e.aggroTarget === player || servants.indexOf(e.aggroTarget) >= 0))
+      (e.aggroTarget === player ||
+       (!tropaOculta && servants.indexOf(e.aggroTarget) >= 0)))
     return e.aggroTarget;
   var target = player, best = dist(e, player) - (player.hp < player.maxHp * 0.3 ? 45 : 0);
-  if (!e.boss || Math.random() < 0.3){
+  if ((!e.boss || Math.random() < 0.3) && !tropaOculta){
     servants.forEach(function(s){
       var score = dist(e, s) - (s.hp < s.maxHp * 0.3 ? 35 : 0);
       if (score < best){ best = score; target = s; }
@@ -9873,6 +9974,7 @@ function hitTarget(e, target, dmg){
 }
 function hurtServant(s, dmg, fromX, fromY, attacker){
   if (s.dead || scene === "lobby" || scene === "biblioteca") return;
+  if (tropaOculta && scene !== "duelo") return; /* guardado não apanha */
   s.hp -= dmg; s.flash = 0.14;
   if (attacker && !attacker.dead){ s.aggro = attacker; s.aggroT = 5; }
   floater(s.x, s.y - s.r - 10, "-" + Math.round(dmg), "#d9c2ff", 15);
@@ -10740,7 +10842,7 @@ function updateProjectiles(dt){
         hurtPlayer(p.dmg, p.x - p.vx*0.05, p.y - p.vy*0.05, p.from);
         return false;
       }
-      for (var k = 0; k < servants.length; k++){
+      for (var k = 0; k < (tropaOculta ? 0 : servants.length); k++){
         var s = servants[k];
         if (distXY(p.x, p.y, s.x, s.y) < p.r + s.r){
           var aimedPlayer = distXY(p.x + p.vx * 0.3, p.y + p.vy * 0.3,
@@ -14289,6 +14391,6 @@ updateHUD();
 updateObjective();
 requestAnimationFrame(frame);
 </script>
-<script src="online.js?v=20261220u"></script>
+<script src="online.js?v=20261220w"></script>
 </body>
 </html>

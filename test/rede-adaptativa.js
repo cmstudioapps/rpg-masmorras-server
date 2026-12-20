@@ -53,3 +53,22 @@ assert(/visibilitychange/.test(cliente) &&
 assert(/onlUltimaBuscaVizinhos < 10000/.test(cliente),
   'amigo ligou servidor depois: convite em até ~10s');
 console.log('rede-adaptativa: ok');
+
+/* Ligação direta honesta (Caio, 2026-12-20: ping 142-155ms na mesma
+ * Wi-Fi, modal prometendo ping local, nenhum aviso): estado real,
+ * aviso em português simples, tentar de novo sem sair, watchdog. */
+assert(/onlRedeLigacao = "reserva"/.test(cliente) &&
+       /A ligação direta não fechou nesta Wi-Fi, recruta/.test(cliente) &&
+       /o ping segue o do mundo lá fora/.test(cliente),
+  'caiu na reserva: avisa em português simples, ping honesto');
+assert(!/Ping de rede local;/.test(cliente) &&
+       !/progresso junto, ping/.test(cliente),
+  'modal e chegada não prometem ping local antes de fechar');
+assert(/TENTAR A LIGAÇÃO DIRETA DE NOVO/.test(cliente) &&
+       /function onlRedeTentarDireto/.test(cliente),
+  'tentar a ligação direta de novo sem sair da sala');
+assert(/iceRestart:true/.test(cliente) && /iceCandidatePoolSize:4/.test(cliente) &&
+       /stun\.cloudflare\.com/.test(cliente),
+  'negociação robusta: ICE restart, pool de candidatos, vários STUN');
+assert(/idade > 16000/.test(cliente) && /negociação jovem/.test(cliente),
+  'watchdog destrava par preso sem matar negociação em andamento');

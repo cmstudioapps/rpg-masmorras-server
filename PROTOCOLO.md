@@ -239,11 +239,14 @@ ninguém vivo, o bastão não muda. Renascer no lobby = `respawn` +
 existir).
 
 **Exceção do lobby:** fora de instância/duelo, `acao` com
-`acao:"visual"` ou `acao:"magia"` e `dados.cena:"lobby"` é entregue
+`acao:"visual"`, `acao:"magia"` ou `acao:"tropa"` e
+`dados.cena:"lobby"` é entregue
 (carimbada com `de`/`nome`/`servidorEm`, sem `instanciaId`) a quem
-está no lobby — é o visual de magia/golpe lançado no lobby, sem dano
-nem colisão do outro lado. Qualquer outro relay fora de instância
-continua recusado.
+está no lobby — é o visual de magia/golpe lançado no lobby e o
+momento cinema de guardar/chamar a tropa (`dados:{cena,sala,x,y,
+chamando}`), sem dano nem colisão do outro lado. Na instância, a
+mesma `acao:"tropa"` anda pelo relay normal. Qualquer outro relay
+fora de instância continua recusado.
 
 Erros de relay: `sem_instancia` (fora de instância), `nao_host`
 (snapshot/drop/inimigoMorto de quem não é host), `morto` (relay de

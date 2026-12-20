@@ -94,6 +94,8 @@ var onlRedePresencaEm = {};    /* token -> em da presença direta mais nova */
 var onlRedeContador = 0;
 var onlRedeEntrouEm = 0;
 var onlRedeAvisouReserva = false;
+var onlRedeLigacao = "sozinho"; /* sozinho|ligando|direta|reserva: estado REAL, nunca promessa */
+var onlRedeTentativas = {};    /* token -> tentativas de fechar direto */
 var onlRedeDiag = { enviados:{}, recebidos:{} }; /* diagnóstico sem segredo */
 
 var ONL_SESSAO_KEY = "rpg-masmorras-sessao-v1";
@@ -854,19 +856,45 @@ var onlCss = [
 ".onl-invocar-card small{display:block;font-size:12.5px;opacity:.85;line-height:1.3}",
 ".onl-convite-duelo{top:196px}",
 "@keyframes onlConviteTempo{from{transform:scaleX(1)}to{transform:scaleX(0)}}",
-"/* celular deitado: HUD do jogo já é compacto; online vai pra direita,",
-"   abaixo dos ícones, longe do analógico e do cluster de botões */",
+"/* celular deitado: os chips online moram numa coluna compacta à",
+"   ESQUERDA, abaixo do chip do exército. À direita eles empilhavam",
+"   sobre o cluster de magias (print do Caio, 2026-12-20: time, call",
+"   e servidor tapando magia 1/2 nos dois tamanhos de tela). À",
+"   esquerda o espaço entre o exército e o analógico estava livre;",
+"   a lista do time aberta vira painel ao lado do chip, pra coluna",
+"   nunca crescer até o analógico. */",
 "@media (orientation:landscape) and (max-height:540px){",
-" body.is-touch .onl-hud{left:auto;right:6px;top:var(--onl-hud-top,50px);align-items:flex-end}",
-" body.is-touch .onl-chip{font-size:11.5px;padding:3px 8px;max-width:46vw}",
+" body.is-touch .onl-hud{left:6px;right:auto;top:92px;align-items:flex-start;gap:5px}",
+" body.is-touch .onl-chip{font-size:11.5px;padding:3px 8px;max-width:min(224px,38vw)}",
+" /* 'progresso salvo' recolhe no celular: nome + ping + sair já dizem",
+"    o estado, e o chip não invade o centro da tela */",
+" body.is-touch .onl-salvo{display:none}",
+" body.is-touch .onl-voz{min-height:34px}",
+" body.is-touch .onl-serv-btn{min-height:34px}",
+" body.is-touch .onl-time{position:relative}",
+" body.is-touch .onl-time-lista{position:absolute;left:calc(100% + 6px);top:-3px;",
+"  min-width:164px;background:#3a2618;border:2.5px solid #2a1a12;",
+"  border-radius:6px 14px 8px 16px;box-shadow:0 4px 0 rgba(0,0,0,.4);",
+"  padding:6px 10px;z-index:8}",
 " body.is-touch .onl-time-cab{font-size:11.5px}",
 " body.is-touch .onl-membro{font-size:11.5px}",
 " body.is-touch .onl-sair{min-height:26px;font-size:11px;padding:2px 9px}",
+" /* duelo/espectador/convite são do centro: deslocados pra direita da",
+"    coluna de chips, compactos, sem invadir magias nem chips */",
+" body.is-touch .onl-duelo-hud{left:232px;right:6px;transform:none;top:48px;",
+"  flex-wrap:nowrap;justify-content:center;max-width:none}",
+" body.is-touch .onl-duelo-vs{font-size:12.5px;padding:5px 10px;white-space:nowrap}",
+" body.is-touch .onl-duelo-btn{min-height:38px;font-size:13px;padding:6px 12px;white-space:nowrap}",
+" body.is-touch .onl-duelo-btn.desistir{min-height:38px;font-size:12px}",
+" body.is-touch .onl-espectador{left:calc(50% + 112px);",
+"  width:min(400px,calc(100vw - 252px))}",
+" body.is-touch .onl-convite{left:calc(50% + 112px);",
+"  width:min(350px,calc(100vw - 252px))}",
 " body.is-touch .onl-convite{top:46px;padding:8px 12px 11px}",
 " body.is-touch .onl-convite-duelo{top:178px}",
 " body.is-touch .onl-convite p{font-size:13px;margin-bottom:7px}",
 " body.is-touch .onl-cartao{bottom:10px;padding:9px 12px 10px;width:min(250px,72vw)}",
-" body.is-touch .onl-espectador{top:44px;padding:7px 12px 9px;width:min(400px,86vw)}",
+" body.is-touch .onl-espectador{top:44px;padding:7px 12px 9px}",
 " body.is-touch .onl-espectador h3{font-size:17px}",
 " body.is-touch .onl-espectador p{font-size:12px;margin-bottom:6px}",
 " body.is-touch .onl-esp-btn{min-height:40px;padding:6px 13px;font-size:13px}",
@@ -1082,7 +1110,12 @@ function onlMostrarPing(){
   /* limiares do Caio: acima de 150 incomoda, acima de 180 atrapalha */
   elx.className = "onl-ping" + (pico > 180 ? " ruim" : pico > 150 ? " media" : "");
   elx.title = "Ping: " + Math.round(onlPingMedio) + " ms de média" +
-    (pico > 150 ? " · pico recente de " + Math.round(pico) + " ms" : "");
+    (pico > 150 ? " · pico recente de " + Math.round(pico) + " ms" : "") +
+    (onlRede ? (onlRedeLigacao === "direta"
+      ? " · ligação direta nesta Wi-Fi"
+      : onlRedeLigacao === "reserva"
+        ? " · pelo mundo lá fora (ligação direta não fechou nesta Wi-Fi)"
+        : " · ligando direto com os amigos desta Wi-Fi…") : "");
 }
 function onlPingar(){
   if (!onlConectado || document.hidden) return;
@@ -1121,8 +1154,17 @@ function onlZerarPing(){
  *
  * Quem oferece é sempre o token menor: sem isso os dois lados oferecem ao
  * mesmo tempo e a negociação se atropela. */
-var ONL_VOZ_ICE = [{ urls:["stun:stun.l.google.com:19302",
-                           "stun:stun1.l.google.com:19302"] }];
+/* Vários STUN de operadores diferentes: se um estiver lento ou
+ * bloqueado na rede da casa, outro responde — com um só, a coleta de
+ * candidatos atrasa e a ligação direta desiste antes de tentar de
+ * verdade. Sem TURN (decisão registrada): rede que separa os
+ * aparelhos cai na reserva, avisada em português simples. */
+var ONL_VOZ_ICE = [
+  { urls:["stun:stun.l.google.com:19302",
+          "stun:stun1.l.google.com:19302",
+          "stun:stun2.l.google.com:19302"] },
+  { urls:"stun:stun.cloudflare.com:3478" },
+  { urls:"stun:stun.nextcloud.com:443" }];
 var ONL_VOZ_LIMIAR = 0.018;   /* RMS acima disso = falando */
 var ONL_VOZ_SEGURA = 420;     /* ms que o indicador fica aceso depois do som */
 var onlVozPares = {};         /* token -> { pc, audio, analisador, buf, falando, ateQuando, nome } */
@@ -1608,6 +1650,7 @@ function onlRedeAplicarEstado(rede){
   if (onlRede && (!antes || antes.id !== onlRede.id)){
     onlRedeEntrouEm = Date.now();
     onlRedeAvisouReserva = false;
+    onlRedeTentativas = {};
     onlRedePresencaEm = {};
     onlZerarPing();
     var msgChegada = onlRede.voceAnfitriao
@@ -1618,8 +1661,9 @@ function onlRedeAplicarEstado(rede){
         "(global), toca no botão de servidor no lobby — voltar " +
         "fecha esta sala pra todo mundo, sem perder progresso."
       : "Você entrou no servidor de " + onlRede.anfitriaoNome +
-        " nesta rede, recruta — já logado, progresso junto, ping " +
-        "de rede local. Pra voltar pro servidor do jogo (global), " +
+        " nesta rede, recruta — já logado, progresso junto. " +
+        "Ligando direto com os aparelhos desta Wi-Fi… Pra voltar " +
+        "pro servidor do jogo (global), " +
         "toca no botão de servidor no lobby.";
     /* com a placa na tela, a confirmação espera ela sair */
     if (!(onlRedeTransicao && onlRedeTransicao.proRede &&
@@ -1678,10 +1722,12 @@ function onlRedeConfigurarCanal(token, par, dc){
     par.pronto = !!(par.seguro && par.seguro.readyState === "open");
     if (par.pronto){
       onlEnviarPresenca(true); /* quem chegou me vê já, sem esperar tick */
+      onlRedeAtualizarLigacao();
       setTimeout(onlPingar, 200);
     }
   };
-  dc.onclose = function(){ par.pronto = false; };
+  dc.onclose = function(){ par.pronto = false;
+    onlRedeAtualizarLigacao(); };
   dc.onmessage = function(ev){
     var msg;
     try{ msg = JSON.parse(ev.data); }catch(e){ return; }
@@ -1704,34 +1750,111 @@ function onlRedeConfigurarCanal(token, par, dc){
     if (onlRedeEhRelay(msg.type)) onlTratarMensagem(msg);
   };
 }
+/* Estado REAL da ligação direta (Caio, 2026-12-20: ping 142-155ms na
+ * mesma Wi-Fi e nenhum aviso — o modal prometia "ping de rede local"
+ * com o tráfego indo pelo relay). Regra: direta só quando o canal
+ * seguro está aberto; reserva quando já deu tempo de tentar e não
+ * fechou; ligando enquanto tenta. Modal, HUD e ping leem daqui. */
+function onlRedeAtualizarLigacao(){
+  var antes = onlRedeLigacao;
+  if (!onlRede || onlRede.membros.length < 2) onlRedeLigacao = "sozinho";
+  else if (onlRedeParesProntos() > 0) onlRedeLigacao = "direta";
+  else if (Date.now() - onlRedeEntrouEm > 9000) onlRedeLigacao = "reserva";
+  else onlRedeLigacao = "ligando";
+  if (onlRedeLigacao === "direta" && antes === "reserva"){
+    onlRedeAvisouReserva = false;
+    onlToast("Ligação direta fechou nesta Wi-Fi, recruta — agora " +
+      "o ping é o da rede local.", "#7ee787");
+    onlZerarPing(); setTimeout(onlPingar, 200);
+  }
+  if (onlRedeLigacao === "reserva" && !onlRedeAvisouReserva){
+    onlRedeAvisouReserva = true;
+    onlToast("A ligação direta não fechou nesta Wi-Fi, recruta — " +
+      "pode ser a rede separando os aparelhos. Vocês seguem juntos, " +
+      "mas o ping segue o do mundo lá fora. No botão de servidor " +
+      "dá pra tentar de novo sem sair daqui.", "#ffb03a");
+  }
+  if (antes !== onlRedeLigacao){
+    onlAtualizarBotaoServidor();
+    onlMostrarPing();
+    if (!onlModalServEl.hidden) onlLigarBlocoServidor("Modal");
+  }
+  return onlRedeLigacao;
+}
+/* tentar de novo sem sair da sala: derruba os pares e renegocia do
+ * zero (candidatos novos, oferta nova dos dois lados via "chama") */
+function onlRedeTentarDireto(){
+  if (!onlRede) return;
+  onlRedeTentativas = {};
+  onlRedeAvisouReserva = false;
+  onlRedeEntrouEm = Date.now(); /* nova janela de tentativa */
+  Object.keys(onlRedePares).forEach(onlRedeFecharPar);
+  onlRedeRetry = {};
+  onlRede.membros.forEach(function(m){
+    if (m.token === onlToken) return;
+    if (String(onlToken) < String(m.token)) onlRedeCriarPar(m.token, false);
+    else onlRedeSinalizar(m.token, "chama", {});
+  });
+  onlRedeAtualizarLigacao();
+  onlToast("Tentando a ligação direta de novo, recruta…", "#7ee787");
+}
+function onlRedeOferecer(token, par, reiniciarIce){
+  var opcoes = reiniciarIce ? { iceRestart:true } : undefined;
+  par.pc.createOffer(opcoes).then(function(oferta){
+    return par.pc.setLocalDescription(oferta).then(function(){
+      onlRedeSinalizar(token, "oferta",
+        { sdp:par.pc.localDescription.sdp });
+    });
+  }).catch(function(){});
+}
 function onlRedeCriarPar(token, responder){
   if (onlRedePares[token]) return onlRedePares[token];
   var RTC = window.RTCPeerConnection || window.webkitRTCPeerConnection;
   if (!RTC) return null;
   var pc;
-  try{ pc = new RTC({ iceServers:ONL_VOZ_ICE }); }
+  /* iceCandidatePoolSize: candidatos coletados antes da oferta, pra
+   * negociação não esperar o STUN no meio do caminho. bundlePolicy
+   * max-bundle: um transporte só pros dois canais. */
+  try{ pc = new RTC({ iceServers:ONL_VOZ_ICE,
+                      iceCandidatePoolSize:4,
+                      bundlePolicy:"max-bundle" }); }
   catch(e){ return null; }
   var par = { pc:pc, rapido:null, seguro:null, pendentes:[],
-              pronto:false, retryEm:0 };
+              pronto:false, retryEm:0, criadoEm:Date.now(),
+              reiniciouIce:false, desconectadoEm:0 };
   onlRedePares[token] = par;
+  onlRedeTentativas[token] = (onlRedeTentativas[token] || 0) + 1;
   pc.onicecandidate = function(ev){
-    if (ev.candidate)
+    if (ev.candidate){
+      /* diagnóstico sem endereço: só o tipo do caminho tentado */
+      var tipo = / typ ([a-z]+)/.exec(
+        (ev.candidate.candidate || "")) || [];
+      var chave = "cand_" + (tipo[1] || "?");
+      onlRedeDiag.enviados[chave] = (onlRedeDiag.enviados[chave] || 0) + 1;
       onlRedeSinalizar(token, "ice", { candidato:ev.candidate.toJSON
           ? ev.candidate.toJSON() : ev.candidate });
+    }
   };
   pc.ondatachannel = function(ev){
     onlRedeConfigurarCanal(token, par, ev.channel);
   };
   pc.onconnectionstatechange = function(){
-    if (pc.connectionState === "failed" ||
+    if (pc.connectionState === "connected"){
+      par.desconectadoEm = 0;
+      onlRedeAtualizarLigacao();
+    } else if (pc.connectionState === "disconnected"){
+      /* "disconnected" pode voltar sozinho; se ficar, o ciclo de
+       * sincronização reinicia o ICE em vez de esperar o "failed",
+       * que em rede doméstica pode levar meio minuto pra declarar */
+      if (!par.desconectadoEm) par.desconectadoEm = Date.now();
+    } else if (pc.connectionState === "failed" ||
         pc.connectionState === "closed"){
-      var retry = Date.now() + 5000;
       onlRedeFecharPar(token);
+      onlRedeRetry[token] = Date.now() + 3000;
       /* quem responde pede nova oferta; quem oferece recria no ciclo */
       if (String(onlToken) > String(token))
         onlRedeSinalizar(token, "chama", {});
-      else if (onlRedePares[token]) onlRedePares[token].retryEm = retry;
-      onlRedeRetry[token] = retry;
+      onlRedeAtualizarLigacao();
     }
   };
   /* token menor oferece (mesma regra da call: sem atropelo) */
@@ -1741,17 +1864,14 @@ function onlRedeCriarPar(token, responder){
         { ordered:false, maxRetransmits:0 }));
       onlRedeConfigurarCanal(token, par, pc.createDataChannel("seguro"));
     }catch(e){}
-    pc.createOffer().then(function(oferta){
-      return pc.setLocalDescription(oferta).then(function(){
-        onlRedeSinalizar(token, "oferta", { sdp:pc.localDescription.sdp });
-      });
-    }).catch(function(){});
+    onlRedeOferecer(token, par, false);
   }
   return par;
 }
 var onlRedeRetry = {};
 function onlRedeSincronizarPares(){
-  if (!onlRede){ onlRedeFecharPares(); return; }
+  if (!onlRede){ onlRedeFecharPares(); onlRedeLigacao = "sozinho";
+    return; }
   var alvos = onlRede.membros.map(function(m){ return m.token; })
     .filter(function(t){ return t !== onlToken; });
   Object.keys(onlRedePares).forEach(function(t){
@@ -1759,8 +1879,34 @@ function onlRedeSincronizarPares(){
   });
   var agora = Date.now();
   alvos.forEach(function(token){
-    if (onlRedePares[token]) return;
+    var par = onlRedePares[token];
+    if (par){
+      /* Par preso em "connecting" era o buraco: ninguém mexia nele
+       * até o navegador declarar "failed" (meio minuto ou nunca).
+       * Watchdog: 7s sem fechar, quem oferece reinicia o ICE
+       * (candidatos novos, mesma ligação); 16s, derruba e renegocia
+       * do zero. Quem responde pede oferta nova pelo "chama". */
+      var idade = agora - (par.criadoEm || agora);
+      var travado = !par.pronto &&
+        (idade > 16000 ||
+         (par.desconectadoEm && agora - par.desconectadoEm > 6000));
+      if (travado && (onlRedeTentativas[token] || 0) < 4){
+        onlRedeFecharPar(token);
+        onlRedeRetry[token] = agora + 1000;
+        if (String(onlToken) > String(token))
+          onlRedeSinalizar(token, "chama", {});
+        return;
+      }
+      if (!par.pronto && !par.reiniciouIce && idade > 7000 &&
+          String(onlToken) < String(token) &&
+          par.pc.signalingState === "stable"){
+        par.reiniciouIce = true;
+        onlRedeOferecer(token, par, true);
+      }
+      return;
+    }
     if (onlRedeRetry[token] && agora < onlRedeRetry[token]) return;
+    if ((onlRedeTentativas[token] || 0) >= 4) return; /* reserva assume */
     if (String(onlToken) < String(token)){
       delete onlRedeRetry[token];
       onlRedeCriarPar(token, false);
@@ -1770,14 +1916,8 @@ function onlRedeSincronizarPares(){
       onlRedeSinalizar(token, "chama", {});
     }
   });
-  /* ligação direta não fechou com ninguém: avisa uma vez, sem fingir */
-  if (alvos.length && !onlRedeAvisouReserva &&
-      agora - onlRedeEntrouEm > 9000 && !onlRedeParesProntos()){
-    onlRedeAvisouReserva = true;
-    onlToast("Não consegui ligação direta nesta Wi-Fi, recruta — " +
-      "pode ser a rede separando os aparelhos. Vocês seguem juntos " +
-      "pelo mundo lá fora, só o ping não cai.", "#ffb03a");
-  }
+  /* estado real + aviso honesto quando cai na reserva */
+  onlRedeAtualizarLigacao();
 }
 setInterval(onlRedeSincronizarPares, 2000);
 function onlRedeReceberSinal(msg){
@@ -1791,6 +1931,9 @@ function onlRedeReceberSinal(msg){
   if (msg.sinal === "chama"){
     var atual = onlRedePares[token];
     if (atual && atual.pronto) return;
+    /* negociação jovem em andamento não se derruba: o "chama"
+     * repetido do outro lado matava a ligação que estava fechando */
+    if (atual && Date.now() - (atual.criadoEm || 0) < 6000) return;
     if (String(onlToken) < String(token)){
       onlRedeFecharPar(token);
       delete onlRedeRetry[token];
@@ -2251,8 +2394,26 @@ function onlHtmlBlocoServidor(sufixo){
       (quantos === 1 ? " recruta aqui" : " recrutas aqui") +
       ": " + onlRede.membros.map(function(m){
         return onlEsc(m.nome) + (m.token === onlToken ? " (você)" : "");
-      }).join(", ") + ". Ping de rede local; tua conta e teu " +
-      "progresso seguem salvos no servidor do jogo.</p>" +
+      }).join(", ") + ". " +
+      (quantos < 2
+        ? "Esperando os amigos entrarem; tua conta e teu " +
+          "progresso seguem salvos no servidor do jogo."
+        : onlRedeLigacao === "direta"
+          ? "<b>Ligação direta nesta Wi-Fi</b> — o ping é o da " +
+            "rede local. Tua conta e teu progresso seguem salvos " +
+            "no servidor do jogo."
+          : onlRedeLigacao === "reserva"
+            ? "<b>A ligação direta não fechou nesta Wi-Fi</b>, " +
+              "recruta — pode ser a rede separando os aparelhos. " +
+              "Vocês seguem juntos, mas o ping segue o do mundo " +
+              "lá fora. Tenta de novo aqui embaixo, sem sair."
+            : "Ligando direto com os aparelhos desta Wi-Fi…") +
+      "</p>" +
+      (quantos >= 2 && onlRedeLigacao === "reserva"
+        ? '<button type="button" class="onl-btn azul menor" ' +
+          'id="onlRedeTentarDireto' + sufixo +
+          '">TENTAR A LIGAÇÃO DIRETA DE NOVO</button>'
+        : "") +
       (onlRede.voceAnfitriao
         ? '<p class="onl-serv-explica">Quem abrir o jogo nesta ' +
           "Wi-Fi recebe o convite e entra já logado. Deixa a aba " +
@@ -2344,6 +2505,10 @@ function onlLigarBlocoServidor(sufixo){
   });
   var btnSairRede = onlEl("onlRedeSair" + sufixo);
   if (btnSairRede) btnSairRede.addEventListener("click", onlRedeSair);
+  var btnTentarDireto = onlEl("onlRedeTentarDireto" + sufixo);
+  if (btnTentarDireto) btnTentarDireto.addEventListener("click",
+    function(){ onlRedeTentarDireto();
+      onlLigarBlocoServidor(sufixo); });
   /* o outro caminho, visível igual: ficar onde está, um toque */
   var btnFicar = onlEl("onlFicarAqui" + sufixo);
   if (btnFicar) btnFicar.addEventListener("click", function(){
@@ -2437,7 +2602,10 @@ onlLigarBlocoServidor("Login");
 function onlAtualizarBotaoServidor(){
   var btn = onlEl("onlServidorBtn"), txt = onlEl("onlServidorBtnTxt");
   if (!btn || !txt) return;
-  txt.textContent = onlRede ? "Servidor desta rede · trocar"
+  txt.textContent = onlRede
+    ? (onlRedeLigacao === "reserva"
+        ? "Nesta rede, ping pelo mundo lá fora · trocar"
+        : "Servidor desta rede · trocar")
     : onlServidor.detectado
       ? "Servidor local · trocar" : "Servidor do jogo · trocar";
   btn.hidden = !(onlComecou && (scene === "lobby" || scene === "biblioteca"));
@@ -2588,7 +2756,7 @@ function onlChecarConviteServidor(){
             (sala.jogadores ? ", com " + Number(sala.jogadores) +
               (Number(sala.jogadores) === 1 ? " jogador" : " jogadores") : "") +
             ". Quer se juntar aos amigos na mesma rede? Entra já " +
-            "logado, progresso junto, ping de rede local. Se " +
+            "logado, progresso junto, pra jogar na mesma rede. Se " +
             "preferir, fica no mundo lá fora — é opcional.",
             function(){ onlRedeEntrar(salaId); });
         })(sala.id);
@@ -4193,6 +4361,9 @@ function onlSerializarInimigo(e, idx){
   };
 }
 function onlSerializarServos(){
+  /* tropa guardada na masmorra: fantasma nenhum pros outros */
+  if (typeof tropaOculta !== "undefined" && tropaOculta &&
+      scene !== "duelo") return [];
   /* fantasmas: teto de 12, os mais perto do dono. Em área segura só os
    * visíveis (teto 8); no lobby nem transmite (relay nem existe lá). */
   var fonte = (scene === "lobby" || scene === "biblioteca")
@@ -4611,6 +4782,18 @@ function onlNovosVisuais(foto){
 function onlPodeReplicarVisual(){
   return onlConectado && !!(onlInstancia || onlDuelo || scene === "lobby");
 }
+/* guardar/chamar a tropa é momento de todo mundo: o gesto atravessa
+ * (lobby, biblioteca e masmorra em time; host e convidado) e cada
+ * aparelho toca o cinema focando em quem fez. Só desenho — o sumiço/
+ * volta dos fantasmas vem pela presença/relay de servos de sempre. */
+window.__onlTropaMomento = function(chamando){
+  if (!onlConectado || !player) return;
+  onlEnviar({ type:"acao", acao:"tropa",
+    dados:{ cena:scene, sala:roomIdx,
+            x:Math.round(player.x), y:Math.round(player.y),
+            chamando:!!chamando } });
+  onlEnviarPresenca(true); /* fantasmas do lobby somem/voltam já */
+};
 function onlEnviarVisuais(visuais){
   if (!visuais || !onlPodeReplicarVisual()) return;
   onlEnviar({ type:"acao", acao:"visual",
@@ -4660,6 +4843,15 @@ function onlAcaoRemota(msg){
   }
   if (msg.acao === "servos"){
     onlGuardarFantasmas(msg.de, msg.nome, dados.servos || [], dados.em);
+    return;
+  }
+  if (msg.acao === "tropa"){
+    if (dados.cena === scene && isFinite(dados.x) && isFinite(dados.y) &&
+        (scene === "lobby" || scene === "biblioteca" ||
+         dados.sala === roomIdx) &&
+        typeof tropaCinema === "function")
+      tropaCinema(Number(dados.x), Number(dados.y), !!dados.chamando,
+                  msg.nome || "Um recruta");
     return;
   }
   if (msg.acao === "visual"){
@@ -5726,7 +5918,9 @@ setInterval(function(){
       !onlEspectador && scene !== "lobby" &&
       !(onlInstancia && onlInstancia.voceHost && onlEhMasmorra())){
     var agora = onlAgora();
-    var n = servants.filter(function(s){ return !s.dead; }).length;
+    var n = (typeof tropaOculta !== "undefined" && tropaOculta &&
+             scene !== "duelo")
+      ? 0 : servants.filter(function(s){ return !s.dead; }).length;
     if (agora - onlUltimoServosEm >= 66 &&
         (n > 0 || onlUltimoServosN !== 0)){
       onlUltimoServosEm = agora;
@@ -5919,6 +6113,7 @@ window.__onl = {
             ice:par.pc.iceConnectionState,
             seguro:par.seguro ? par.seguro.readyState : null };
         }),
+        ligacao:onlRedeLigacao,
         diag:{ enviados:onlRedeDiag.enviados,
                recebidos:onlRedeDiag.recebidos,
                avisouReserva:onlRedeAvisouReserva },
@@ -5965,7 +6160,9 @@ window.__onl = {
       } : null,
       exercito:{ total:armySize(), contigo:servants.length,
                  guardados:guardedServants.length,
-                 visiveis:visibleServants().length },
+                 visiveis:visibleServants().length,
+                 oculta:typeof tropaOculta !== "undefined" && tropaOculta,
+                 cinema:typeof tropaFx !== "undefined" && !!tropaFx },
       custoLevantar:raiseServantCost(),
       qualidade:{ nivel:qualityLevel, particulas:particles.length,
                   teto:particleCap() },
