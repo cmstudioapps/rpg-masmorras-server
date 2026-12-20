@@ -1,0 +1,20 @@
+node_modules/
+.env
+.cm-tunnel.json
+data/*.db
+data/*.db-wal
+data/*.db-shm
+data/contas.json
+data/contas.json.bak
+*.log
+
+# exclusoes da transferencia 2026-12-20
+data/
+.env
+.cm-tunnel.json
+node_modules/
+*.db*
+*.log
+*.bak
+*backup*
+backups/

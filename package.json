@@ -1,0 +1,22 @@
+{
+  "author": "",
+  "dependencies": {
+    "better-sqlite3": "^12.11.1",
+    "cm-tunnel": "^1.10.1",
+    "ws": "^8.23.4"
+  },
+  "description": "Servidor online do RPG de Masmorras: contas, progresso salvo, lobby compartilhado, time por clique e masmorras em grupo via relay do host",
+  "engines": {
+    "node": ">=18"
+  },
+  "keywords": [],
+  "license": "ISC",
+  "main": "server.js",
+  "name": "rpg-masmorras-online",
+  "scripts": {
+    "start": "node server.js & cm-tunnel --yes",
+    "start:online": "node scripts/start.js",
+    "test": "node test/contas-perfil.js && node test/migracao-sqlite.js && node test/presenca-time.js && node test/portal-relay.js && node test/voz.js && node test/cliente-smoke.js && node test/estatico-gzip.js"
+  },
+  "version": "1.0.0"
+}

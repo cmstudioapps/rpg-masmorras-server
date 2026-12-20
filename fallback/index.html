@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>RPG de Masmorras — manutenção</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    min-height: 100dvh; display: flex; align-items: center; justify-content: center;
+    background: radial-gradient(1000px 640px at 50% 28%, #1b2340, #0b0e1a);
+    color: #eef2ff; font-family: system-ui, "Segoe UI", Roboto, sans-serif; padding: 20px;
+  }
+  .card {
+    width: min(520px, 94vw); text-align: center; padding: 36px 28px;
+    background: linear-gradient(180deg, #1c2447, #121830);
+    border: 1px solid #3b4a8f; border-radius: 20px; box-shadow: 0 24px 70px rgba(0,0,0,.6);
+  }
+  .icon { margin-bottom: 14px; }
+  h1 { font-size: 28px; margin-bottom: 10px; }
+  p { opacity: .88; line-height: 1.55; font-size: 15px; }
+  .status {
+    display: inline-block; margin-top: 20px; padding: 8px 16px; border-radius: 999px;
+    background: rgba(245,158,11,.14); border: 1px solid #f59e0b; color: #fde68a;
+    font-weight: 700; font-size: 14px;
+  }
+  .hint { margin-top: 16px; font-size: 13px; opacity: .7; }
+  .bar { height: 6px; border-radius: 999px; background: rgba(255,255,255,.14); margin-top: 22px; overflow: hidden; }
+  .bar > div { height: 100%; width: 0; background: linear-gradient(90deg, #2563eb, #f97316); transition: width 1s linear; }
+</style>
+</head>
+<body>
+  <main class="card">
+    <div class="icon" aria-hidden="true">
+      <svg width="58" height="58" viewBox="0 0 24 24" fill="none" stroke="#f97316" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M14.5 12.5 5 22"/><path d="M16 16l-4-4"/><path d="M19 5l-9.5 9.5"/><path d="M21 3l-2 2 3 3 2-2z" fill="#f97316" stroke="none"/>
+        <path d="M9.5 12.5 19 22"/><path d="M8 16l4-4"/><path d="M5 5l9.5 9.5"/><path d="M3 3l2 2-3 3-2-2z" fill="#2563eb" stroke="none"/>
+      </svg>
+    </div>
+    <h1>RPG de Masmorras em manutenção</h1>
+    <p>O servidor do jogo está fora do ar no momento — provavelmente o notebook que hospeda a aventura está desligado ou reiniciando.</p>
+    <p>Seu progresso está salvo na sua conta e não se perde. É só esperar o servidor voltar.</p>
+    <div class="status">Servidor offline — tentando reconectar…</div>
+    <div class="bar"><div id="fill"></div></div>
+    <p class="hint">Esta página verifica sozinha a cada <span id="secs">15</span>s e volta pro jogo quando o servidor responder.</p>
+  </main>
+<script>
+  var WAIT = 15, left = WAIT;
+  var fill = document.getElementById('fill'), secs = document.getElementById('secs');
+  function tick() {
+    left--;
+    fill.style.width = ((WAIT - left) / WAIT * 100) + '%';
+    secs.textContent = Math.max(left, 0);
+    if (left <= 0) {
+      fetch('/saude', { cache: 'no-store' })
+        .then(function (r) { return r.ok ? r.json() : null; })
+        .then(function (data) {
+          if (data && data.ok) { location.href = '/'; return; }
+          left = WAIT; fill.style.width = '0';
+        })
+        .catch(function () { left = WAIT; fill.style.width = '0'; });
+    }
+  }
+  setInterval(tick, 1000);
+</script>
+</body>
+</html>
