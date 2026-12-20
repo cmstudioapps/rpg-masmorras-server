@@ -12,8 +12,25 @@ const cliente = fs.readFileSync(
 assert(!/Você já jogou num servidor local/.test(cliente),
   'sem convite pro servidor velho de outra rede');
 assert(/Não achei servidor nesta/.test(cliente) &&
-       /CRIAR SERVIDOR NESTA REDE/.test(cliente),
-  'sem servidor nesta rede: modal oferece criar um aqui num toque');
+       /CRIAR E IR PRO SERVIDOR DESTA REDE/.test(cliente),
+  'sem servidor nesta rede: modal oferece criar e ir pra ele num toque');
+/* entrar na sala não muda de página: a placa leva o jogador pra
+ * dentro (ida) e de volta pro global (volta), modal fecha ao chegar */
+assert(/function onlIniciarTransicaoSala/.test(cliente) &&
+       /Indo pra mesma rede que seus amigos/.test(cliente) &&
+       /onlIniciarTransicaoSala\(true\)/.test(cliente),
+  'criar/entrar na sala mostra a transição pra rede dos amigos');
+assert(/VOLTAR PRO SERVIDOR DO JOGO \(GLOBAL\)/.test(cliente) &&
+       /onlIniciarTransicaoSala\(false\)/.test(cliente),
+  'voltar pro global visível no modal, um toque, com transição');
+assert(/FICAR NO SERVIDOR DO JOGO \(GLOBAL\)/.test(cliente) &&
+       /FICAR NESTE SERVIDOR/.test(cliente),
+  'modal mostra os dois caminhos nos dois estados (ficar ou trocar)');
+assert(/function onlChegouTransicaoSala/.test(cliente) &&
+       /onlModalServEl\.hidden = true/.test(cliente),
+  'chegou na sala/global: placa sai e modal fecha, cai no lobby');
+assert(/function onlCancelarTransicaoSala/.test(cliente),
+  'servidor recusou: placa sai com o motivo, nunca presa');
 assert(!/ABRIR O SERVIDOR LOCAL/.test(cliente) &&
        !/onlServidorAbrirSalvo/.test(cliente),
   'botão do endereço velho não existe mais no caminho principal');

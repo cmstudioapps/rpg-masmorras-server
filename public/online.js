@@ -196,20 +196,22 @@ try{
  * O passe é pedido em paralelo, então a espera não soma com a rede. */
 var ONL_TRANSICAO_MS = 1500;
 var onlTransicionando = false;
-function onlMostrarTransicao(destino){
-  var proGlobal = destino.indexOf(ONL_URL_OFICIAL) === 0;
+function onlMostrarTransicao(destino, opcoes){
+  opcoes = opcoes || {};
+  var proGlobal = typeof opcoes.proGlobal === "boolean" ? opcoes.proGlobal
+    : destino.indexOf(ONL_URL_OFICIAL) === 0;
   var el = document.getElementById("onlTransicao");
   if (!el) return Date.now();
   var titulo = document.getElementById("onlTransicaoTitulo");
   var sub = document.getElementById("onlTransicaoSub");
-  if (titulo) titulo.textContent = proGlobal
+  if (titulo) titulo.textContent = opcoes.titulo || (proGlobal
     ? "Voltando pro mundo lá fora…"
-    : "Indo pra mesma rede que seus amigos…";
-  if (sub) sub.textContent = proGlobal
+    : "Indo pra mesma rede que seus amigos…");
+  if (sub) sub.textContent = opcoes.sub || (proGlobal
     ? "Trocando de página já logado, recruta — o que você ganhou " +
       "aqui vai junto."
     : "Trocando de página já logado, recruta — teu progresso, teus " +
-      "servos e teu ouro vão junto.";
+      "servos e teu ouro vão junto.");
   el.hidden = false;
   /* reinicia a animação de entrada mesmo se já estava visível */
   el.classList.remove("onl-transicao-entra");
@@ -223,6 +225,66 @@ function onlEsconderTransicao(){
   var el = document.getElementById("onlTransicao");
   if (el) el.hidden = true;
   onlTransicionando = false;
+}
+/* Transição da sala desta rede (Caio, 2026-12-20): criar/entrar na
+ * sala do navegador NÃO muda de página — sem a placa, o jogador
+ * clicava, o modal continuava aberto mostrando só FECHAR e parecia
+ * que nada tinha acontecido ("cadê o botão que redireciona?"). A
+ * mesma placa da troca de página agora leva o jogador pra dentro:
+ * mostra pra onde vai, o pedido anda em paralelo, e quando o estado
+ * da sala confirma a chegada a placa sai, o modal fecha e ele cai
+ * no lobby já dentro. Voltar pro servidor do jogo (global) é o
+ * caminho inverso, com a placa avisando igual. Se o servidor
+ * recusar (aviso antes da chegada), a placa sai na hora e o motivo
+ * aparece — nunca placa presa nem erro mudo. */
+var onlRedeTransicao = null; /* {proRede,desde,chegou,msg,timer} */
+function onlIniciarTransicaoSala(proRede){
+  if (onlRedeTransicao || onlTransicionando) return false;
+  var desde = onlMostrarTransicao(proRede ? "rede" : ONL_URL_OFICIAL + "/", {
+    proGlobal:!proRede,
+    titulo:proRede ? "Indo pra mesma rede que seus amigos…"
+                   : "Voltando pro mundo lá fora…",
+    sub:proRede
+      ? "Entrando no servidor desta rede já logado, recruta — teu " +
+        "progresso, teus servos e teu ouro vão junto."
+      : "Voltando pro servidor do jogo (global) já logado, recruta " +
+        "— o que você ganhou aqui vai junto." });
+  onlRedeTransicao = { proRede:proRede, desde:desde, chegou:false,
+    msg:null, timer:setTimeout(function(){
+      /* rede não respondeu: sai da placa e avisa, sem beco */
+      onlCancelarTransicaoSala("A troca demorou demais, recruta. " +
+        "Você segue onde estava — toca de novo pra tentar.");
+    }, 6000) };
+  return true;
+}
+function onlChegouTransicaoSala(msg){
+  var t = onlRedeTransicao;
+  if (!t || t.chegou) return false;
+  t.chegou = true;
+  t.msg = msg || null;
+  var espera = Math.max(0, ONL_TRANSICAO_MS - (Date.now() - t.desde));
+  setTimeout(function(){
+    if (onlRedeTransicao !== t) return;
+    clearTimeout(t.timer);
+    onlRedeTransicao = null;
+    onlEsconderTransicao();
+    if (typeof onlModalServEl !== "undefined" && onlModalServEl)
+      onlModalServEl.hidden = true;
+    /* chegou: cai no lobby, não de volta num modal/pause aberto */
+    if ((state === "paused" || state === "panel") &&
+        (scene === "lobby" || scene === "biblioteca") &&
+        typeof closeToGame === "function") closeToGame();
+    if (t.msg) onlToast(t.msg, "#7ee787");
+  }, espera);
+  return true;
+}
+function onlCancelarTransicaoSala(msg){
+  var t = onlRedeTransicao;
+  if (!t) return;
+  clearTimeout(t.timer);
+  onlRedeTransicao = null;
+  onlEsconderTransicao();
+  if (msg) onlToast(msg, "#ffb03a");
 }
 function onlNavegarAposTransicao(destino, desde){
   var espera = Math.max(0, ONL_TRANSICAO_MS - (Date.now() - desde));
@@ -1516,14 +1578,28 @@ function onlRedeCriar(){
       "Volta pra base primeiro.", "#ffb03a");
     return;
   }
+  /* placa leva o jogador pra dentro; pedido anda em paralelo */
+  if (!onlIniciarTransicaoSala(true)) return;
   onlEnviar({ type:"redeCriar" });
 }
 function onlRedeEntrar(id){
-  if (!onlConectado) return;
+  if (!onlConectado){
+    onlToast("Espera a conexão firmar, recruta, e toca de novo.",
+      "#ffb03a");
+    return;
+  }
+  if (scene !== "lobby" && scene !== "biblioteca"){
+    onlToast("Entrar no servidor desta rede é no lobby, recruta. " +
+      "Volta pra base primeiro.", "#ffb03a");
+    return;
+  }
+  if (!onlIniciarTransicaoSala(true)) return;
   onlEnviar({ type:"redeEntrar", id:id });
 }
 function onlRedeSair(){
   if (!onlRede) return;
+  /* voltar pro global também avisa antes, com a placa */
+  if (!onlIniciarTransicaoSala(false)) return;
   onlEnviar({ type:"redeSair" });
 }
 function onlRedeAplicarEstado(rede){
@@ -1534,22 +1610,35 @@ function onlRedeAplicarEstado(rede){
     onlRedeAvisouReserva = false;
     onlRedePresencaEm = {};
     onlZerarPing();
-    if (onlRede.voceAnfitriao)
-      onlToast("Servidor desta rede no ar, recruta. Quem abrir o " +
-        "jogo nesta Wi-Fi recebe o convite e entra já logado — " +
-        "quem preferir fica no mundo lá fora. Deixa esta aba aberta: " +
-        "se você sair, o servidor fecha e todo mundo volta pro " +
-        "global, sem perder progresso.", "#7ee787");
-    else
-      onlToast("Você entrou no servidor de " + onlRede.anfitriaoNome +
+    var msgChegada = onlRede.voceAnfitriao
+      ? "Você está no servidor desta rede, recruta — você é o " +
+        "anfitrião. Quem abrir o jogo nesta Wi-Fi recebe o convite " +
+        "e entra já logado; quem preferir fica no mundo lá fora. " +
+        "Deixa esta aba aberta: pra voltar pro servidor do jogo " +
+        "(global), toca no botão de servidor no lobby — voltar " +
+        "fecha esta sala pra todo mundo, sem perder progresso."
+      : "Você entrou no servidor de " + onlRede.anfitriaoNome +
         " nesta rede, recruta — já logado, progresso junto, ping " +
-        "de rede local.", "#7ee787");
+        "de rede local. Pra voltar pro servidor do jogo (global), " +
+        "toca no botão de servidor no lobby.";
+    /* com a placa na tela, a confirmação espera ela sair */
+    if (!(onlRedeTransicao && onlRedeTransicao.proRede &&
+          onlChegouTransicaoSala(msgChegada)))
+      onlToast(msgChegada, "#7ee787");
     setTimeout(onlPingar, 600);
   }
   if (!onlRede && antes){
     onlRedeFecharPares();
     onlZerarPing();
     setTimeout(onlPingar, 300);
+    /* saída voluntária pelo botão: placa confirma a volta */
+    if (onlRedeTransicao && !onlRedeTransicao.proRede)
+      onlChegouTransicaoSala(antes.voceAnfitriao
+        ? "Você voltou pro servidor do jogo (global), recruta — " +
+          "o servidor desta rede fechou e todo mundo voltou junto, " +
+          "progresso salvo."
+        : "Você voltou pro servidor do jogo (global), recruta — " +
+          "já logado, progresso salvo.");
   }
   onlRedeSincronizarPares();
   onlAtualizarBotaoServidor();
@@ -2092,15 +2181,16 @@ function onlHtmlServidoresRede(achados){
     "progresso junto:</p>" +
     salas.map(function(v, i){
       return '<button type="button" class="onl-btn menor" ' +
-        'data-rede-sala="' + i + '">ENTRAR NO SERVIDOR DE ' +
+        'data-rede-sala="' + i + '">IR PRO SERVIDOR DE ' +
         onlEsc(String(v.anfitriao || "amigo").toUpperCase()) +
+        " NESTA REDE" +
         (v.jogadores ? " (" + Number(v.jogadores) +
           (Number(v.jogadores) === 1 ? " jogador" : " jogadores") + ")" : "") +
         "</button>";
     }).join("") +
     lista.map(function(v, i){
       return '<button type="button" class="onl-btn menor" ' +
-        'data-rede-global="' + i + '">ENTRAR NO SERVIDOR DESTA REDE' +
+        'data-rede-global="' + i + '">IR PRO SERVIDOR DESTA REDE' +
         (v.jogadores ? " (" + Number(v.jogadores) +
           (Number(v.jogadores) === 1 ? " jogador" : " jogadores") + ")" : "") +
         "</button>";
@@ -2142,7 +2232,9 @@ function onlHtmlBlocoServidor(sufixo){
       '<button type="button" class="onl-btn azul menor" ' +
       'id="onlServidorCompartilharBtn' + sufixo + '">MANDAR CONVITE PRO AMIGO</button>' +
       '<button type="button" class="onl-btn menor" ' +
-      'id="onlServidorOficial' + sufixo + '">IR PRO SERVIDOR DO JOGO</button>' +
+      'id="onlServidorOficial' + sufixo + '">VOLTAR PRO SERVIDOR DO JOGO (GLOBAL)</button>' +
+      '<button type="button" class="onl-btn azul menor" ' +
+      'id="onlFicarAqui' + sufixo + '">FICAR NESTE SERVIDOR</button>' +
       '<div id="onlServidorVizinhos' + sufixo + '"></div>' +
       onlHtmlAvancado(sufixo);
   }
@@ -2159,43 +2251,40 @@ function onlHtmlBlocoServidor(sufixo){
       (quantos === 1 ? " recruta aqui" : " recrutas aqui") +
       ": " + onlRede.membros.map(function(m){
         return onlEsc(m.nome) + (m.token === onlToken ? " (você)" : "");
-      }).join(", ") + ". A luta anda direto entre os aparelhos " +
-      "nesta Wi-Fi, ping de rede local; tua conta e teu progresso " +
-      "seguem salvos no servidor do jogo.</p>" +
+      }).join(", ") + ". Ping de rede local; tua conta e teu " +
+      "progresso seguem salvos no servidor do jogo.</p>" +
       (onlRede.voceAnfitriao
         ? '<p class="onl-serv-explica">Quem abrir o jogo nesta ' +
-          "Wi-Fi recebe o convite sozinho e entra já logado. " +
-          "Deixa esta aba aberta: se você sair ou fechar, o " +
-          "servidor fecha e todo mundo volta pro mundo lá fora, " +
-          "sem perder progresso. Segurar o servidor gasta um " +
-          "pouco mais de bateria, recruta.</p>" +
-          '<button type="button" class="onl-btn menor" ' +
-          'id="onlRedeSair' + sufixo + '">FECHAR O SERVIDOR DESTA REDE</button>'
-        : '<button type="button" class="onl-btn menor" ' +
-          'id="onlRedeSair' + sufixo + '">VOLTAR PRO MUNDO LÁ FORA</button>') +
+          "Wi-Fi recebe o convite e entra já logado. Deixa a aba " +
+          "aberta — voltar pro global fecha a sala pra todo " +
+          "mundo, sem perder progresso.</p>"
+        : '<p class="onl-serv-explica">Voltar pro global é um ' +
+          "toque, já logado — e dá pra entrar de novo aqui " +
+          "quando quiser.</p>") +
+      '<button type="button" class="onl-btn menor" ' +
+      'id="onlRedeSair' + sufixo + '">VOLTAR PRO SERVIDOR DO JOGO (GLOBAL)</button>' +
+      '<button type="button" class="onl-btn azul menor" ' +
+      'id="onlFicarAqui' + sufixo + '">FICAR NESTE SERVIDOR</button>' +
       onlHtmlAvancado(sufixo);
   }
   var explicaOpcional = '<p class="onl-serv-explica">Rede local é ' +
-    "<b>opcional</b>, recruta: serve pra jogar com os amigos da " +
-    "mesma Wi-Fi com ping bem baixo. Quem preferir fica no " +
-    "servidor do jogo, com todo mundo — ninguém é obrigado a " +
-    "trocar. Teu login e teu progresso vão junto dos dois lados, " +
-    "sem digitar senha.</p>";
+    "<b>opcional</b>, recruta: amigos da mesma Wi-Fi, ping bem " +
+    "baixo. Quem preferir fica aqui, com todo mundo. Login e " +
+    "progresso vão junto dos dois lados, sem digitar senha.</p>";
   return '<p class="onl-serv-status">Você está no servidor do jogo ' +
-    "(oficial)</p>" + explicaOpcional +
+    "(global)</p>" + explicaOpcional +
     '<div id="onlServidorRedeGlobal' + sufixo + '"></div>' +
     (onlRedeSuporta()
       ? '<button type="button" class="onl-btn menor" ' +
-        'id="onlRedeCriar' + sufixo + '">CRIAR SERVIDOR NESTA REDE</button>' +
-        '<p class="onl-serv-explica">Chegou numa casa sem servidor? ' +
-        "Cria um aqui num toque, sem instalar nada: quem abrir o " +
-        "jogo nesta Wi-Fi recebe o convite e entra já logado. " +
-        "Deixa a aba aberta enquanto jogarem — se você sair, o " +
-        "servidor fecha e todo mundo volta pro mundo lá fora, " +
-        "sem perder progresso.</p>"
+        'id="onlRedeCriar' + sufixo + '">CRIAR E IR PRO SERVIDOR DESTA REDE</button>' +
+        '<p class="onl-serv-explica">Sem instalar nada: o jogo te ' +
+        "leva pra dentro já logado e os amigos desta Wi-Fi " +
+        "recebem o convite.</p>"
       : '<p class="onl-serv-explica">Este navegador não abre ' +
         "ligação direta com os amigos da rede, recruta — você " +
         "segue no mundo lá fora, sem problema.</p>") +
+    '<button type="button" class="onl-btn azul menor" ' +
+    'id="onlFicarAqui' + sufixo + '">FICAR NO SERVIDOR DO JOGO (GLOBAL)</button>' +
     onlHtmlAvancado(sufixo);
 }
 function onlLigarBlocoServidor(sufixo){
@@ -2222,9 +2311,8 @@ function onlLigarBlocoServidor(sufixo){
          mundo lá fora, que é opcional e tá tudo bem. */
       caixaRede.innerHTML = html ||
         '<p class="onl-serv-explica">Não achei servidor nesta ' +
-        "rede agora, recruta. Cria um aqui embaixo num toque pros " +
-        "amigos desta Wi-Fi — ou segue no mundo lá fora com todo " +
-        "mundo, sem obrigação nenhuma.</p>";
+        "rede agora, recruta — cria um aqui embaixo pros amigos " +
+        "desta Wi-Fi, ou segue no mundo lá fora.</p>";
       var salas = (achados.salas || []).filter(function(v){
         return v.anfitriaoToken !== onlToken &&
           !(onlRede && onlRede.id === v.id);
@@ -2256,6 +2344,18 @@ function onlLigarBlocoServidor(sufixo){
   });
   var btnSairRede = onlEl("onlRedeSair" + sufixo);
   if (btnSairRede) btnSairRede.addEventListener("click", onlRedeSair);
+  /* o outro caminho, visível igual: ficar onde está, um toque */
+  var btnFicar = onlEl("onlFicarAqui" + sufixo);
+  if (btnFicar) btnFicar.addEventListener("click", function(){
+    onlModalServEl.hidden = true;
+    if ((state === "paused" || state === "panel") &&
+        (scene === "lobby" || scene === "biblioteca") &&
+        typeof closeToGame === "function") closeToGame();
+    onlToast(onlRede || onlServidor.detectado
+      ? "Você segue no servidor desta rede, recruta."
+      : "Você segue no servidor do jogo (global), recruta — " +
+        "rede local é opcional.", "#7ee787");
+  });
   var btnOficial = onlEl("onlServidorOficial" + sufixo);
   if (btnOficial) btnOficial.addEventListener("click", function(){
     onlAplicarServidor("oficial", "", avisar);
@@ -3324,7 +3424,17 @@ function onlTratarMensagem(msg){
       onlVerificarEspectador();
       break;
     case "aviso":
-      if (msg.mensagem) onlToast(msg.mensagem, "#ffb03a");
+      if (msg.mensagem){
+        /* aviso da sala durante a placa: se a chegada ainda não
+           confirmou, é recusa — placa sai e o motivo aparece; se já
+           chegou, é o eco do sucesso e a confirmação da placa cobre */
+        var avisoSala = /servidor desta rede|mundo lá fora|nesse servidor/
+          .test(msg.mensagem);
+        if (avisoSala && onlRedeTransicao && !onlRedeTransicao.chegou)
+          onlCancelarTransicaoSala(msg.mensagem);
+        else if (!(avisoSala && onlRedeTransicao))
+          onlToast(msg.mensagem, "#ffb03a");
+      }
       break;
     case "erro":
       if (msg.codigo === "sessao"){ onlSessaoCaiu(); }

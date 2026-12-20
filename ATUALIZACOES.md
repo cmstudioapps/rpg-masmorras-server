@@ -7,6 +7,59 @@ mudança, não só o que foi feito.
 
 ---
 
+## 2026-12-20 (parte 16) — criar a sala leva o jogador pra dentro (transição)
+
+Correção do Caio logo depois da parte 15, com print do modal:
+"não vejo opção de ir pra portal local. Antes até tinha o modal
+'indo pra rede dos amigos'". Ele tinha razão: entrar na sala do
+navegador **não muda de página** (é WebRTC, parte 15), então clicar
+em criar só trocava o texto do modal pra "você é o anfitrião" com um
+botão FECHAR — parecia que nada tinha acontecido e não havia botão
+que levasse pra lá. E faltava o caminho de volta visível: voltar pro
+global era só o FECHAR, sem dizer pra onde ia.
+
+**Como ficou pro jogador:**
+
+- **CRIAR E IR PRO SERVIDOR DESTA REDE** (e o convite aceito, e o
+  botão de servidor achado nesta rede): a mesma placa da parte 8
+  aparece — "Indo pra mesma rede que seus amigos… Entrando no
+  servidor desta rede já logado, recruta — teu progresso, teus
+  servos e teu ouro vão junto." O pedido anda em paralelo; quando o
+  estado da sala confirma a chegada (~1,5s de placa, tempo de ler),
+  a placa sai, **o modal fecha** e o jogador cai no lobby já dentro,
+  com confirmação e o botão do HUD dizendo "Servidor desta rede".
+- **VOLTAR PRO SERVIDOR DO JOGO (GLOBAL)**: botão visível no modal
+  de quem tá na sala, um toque, já logado, com a placa "Voltando
+  pro mundo lá fora…" e confirmação ao chegar. Pro anfitrião o
+  modal avisa antes: voltar fecha a sala pra todo mundo, sem perder
+  progresso. O FECHAR O SERVIDOR DESTA REDE saiu — era o mesmo
+  caminho com nome que não dizia o destino.
+- **Os dois caminhos visíveis nos dois estados**: no global, IR pra
+  rede (criar ou entrar no achado) e **FICAR NO SERVIDOR DO JOGO
+  (GLOBAL)**; na sala, VOLTAR pro global e **FICAR NESTE SERVIDOR**.
+  Textos do modal encurtados pra os dois botões caberem na tela do
+  celular deitado (915×412) sem rolar. Rede local segue opcional:
+  quem fica no global não é puxado nem vê a sala.
+- Servidor recusou (sala fechou, cheia, fora do lobby): a placa sai
+  na hora e o motivo aparece em português simples — nunca placa
+  presa, nunca erro mudo. Se a rede não responder em 6s, idem.
+
+Só cliente (`public/online.js` + cache-bust): servidor e protocolo
+intactos, progresso já estava na conta o tempo todo.
+
+**Testes:** `npm test` inteiro exit 0, com as garantias novas em
+`test/rede-adaptativa.js` (transição ida/volta, dois caminhos no
+modal, chegada fecha o modal, recusa cancela a placa). E2E mobile
+dois aparelhos (`e2e-transicao-rede.js`, screenshots em
+`shots-transicao-rede/`): modal no global com os dois caminhos,
+criar → transição → dentro com modal fechado, modal na sala com
+voltar/fixar, convidado aceita → transição → dentro já logado,
+convidado volta pelo botão com transição (anfitrião segue na sala),
+anfitrião volta pelo botão com transição. Cache-bust
+`online.js?v=20261220u`.
+
+---
+
 ## 2026-12-20 (parte 15) — servidor desta rede criado no navegador
 
 Ordem do Caio, depois de chegar numa outra casa: "se eu mudei pra
