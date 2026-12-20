@@ -120,6 +120,8 @@ const stmt = {
       progresso = excluded.progresso, atualizado_em = excluded.atualizado_em`),
   atualizarProgresso: db.prepare(`
     UPDATE contas SET progresso = @progresso, atualizado_em = @agora WHERE username_key = @key`),
+  atualizarSenha: db.prepare(`
+    UPDATE contas SET salt = @salt, hash = @hash, atualizado_em = @agora WHERE username_key = @key`),
   arquivarLegado: db.prepare(`
     INSERT OR IGNORE INTO legados (token, perfil) VALUES (@token, @perfil)`),
   upsertLegadoMigracao: db.prepare(`
@@ -332,6 +334,8 @@ const stmtSync = {
       atualizado_em = @agora WHERE username_key = @key`),
   guardarAviso: db.prepare('UPDATE sincronizacao SET aviso = @aviso WHERE username_key = @key'),
   consumirAviso: db.prepare('UPDATE sincronizacao SET aviso = NULL WHERE username_key = @key'),
+  atualizarToken: db.prepare(`UPDATE sincronizacao SET token = @token,
+      atualizado_em = @agora WHERE username_key = @key`),
   inserirToken: db.prepare(`INSERT INTO sync_tokens (token_hash, username_key, criado_em)
       VALUES (@hash, @key, @agora)`),
   buscarToken: db.prepare('SELECT * FROM sync_tokens WHERE token_hash = ?'),
@@ -492,9 +496,197 @@ async function ligarContaAoGlobal(username, password) {
   }
 }
 
+/* Login que viaja junto na troca de servidor (Caio, 2026-12-20): um
+ * toque em "procurar servidor nesta rede" / "ir pro servidor do jogo"
+ * já entra logado do outro lado, sem digitar a senha de novo. O passe
+ * (ticket) é de USO ÚNICO, vive 2 minutos, viaja no fragmento da URL
+ * (#entrar=...) — fragmento não vai pro servidor nem pra log — e o
+ * cliente apaga ele da barra de endereço assim que lê. No registro
+ * fica só o hash, igual token de sync.
+ * Quem guarda os passes é o GLOBAL, nos dois sentidos:
+ *  - global -> local: o global emite (sessão do jogador), o cliente
+ *    navega pro local com o passe, e o servidor local resgata ele
+ *    server-to-server no global (que consome e devolve conta+perfil+
+ *    token de sync fresco). Conta que não existe no local nasce
+ *    importada; conta local antiga SEM ligação não é tomada à força
+ *    (pode ser de outra pessoa com o mesmo nome) — entra uma vez com
+ *    a senha, liga, e daí em diante o passe funciona.
+ *  - local -> global: o global não alcança o servidor da casa do
+ *    amigo, então quem registra o passe é o próprio local, na hora
+ *    de emitir, usando o token de sync da conta como prova. O
+ *    cliente navega pro global e o global consome o passe aqui. */
+const TICKET_TTL_MS = Number(process.env.RPG_TICKET_TTL_MS || 2 * 60 * 1000);
+const ticketsEntrada = new Map(); // hash -> { key, username, expira }
+function guardarTicket(hash, key, username) {
+  const t = Date.now();
+  for (const [h, reg] of ticketsEntrada) if (reg.expira < t) ticketsEntrada.delete(h);
+  ticketsEntrada.set(hash, { key, username, expira: t + TICKET_TTL_MS });
+}
+function consumirTicket(ticket) {
+  if (typeof ticket !== 'string' || !/^[0-9a-f]{64}$/.test(ticket)) return null;
+  const hash = hashTexto(ticket);
+  const reg = ticketsEntrada.get(hash);
+  ticketsEntrada.delete(hash); // uso único: queimou, mesmo se venceu
+  if (!reg || reg.expira < Date.now()) return null;
+  return reg;
+}
+function ehServidorGlobal(req) {
+  if (SERVIDOR_GLOBAL === '0') return true;
+  try { return String(req.headers.host || '') === new URL(SERVIDOR_GLOBAL).host; }
+  catch { return false; }
+}
+const ERRO_TICKET = 'Esse passe de entrada já foi usado ou venceu, ' +
+  'recruta. Volta pra aba de onde você veio e toca de novo pra trocar ' +
+  'de servidor — ou entra aqui com tua conta e senha.';
+function respostaLoginTicket(res, conta) {
+  const ligacao = stmtSync.buscarLigacao.get(conta.username_key);
+  const avisoSync = ligacao && ligacao.aviso ? ligacao.aviso : null;
+  if (avisoSync) stmtSync.consumirAviso.run({ key: conta.username_key });
+  return enviarJson(res, 200, { ok: true, username: conta.username,
+    session: criarSessao(conta.username_key, conta.username),
+    sincronizacao: { ligado: !!ligacao, aviso: avisoSync } });
+}
+
 async function tratarApi(req, res, url) {
   const rota = url.pathname;
   try {
+    if (rota === '/api/ticket/emitir' && req.method === 'POST') {
+      const s = sessaoValida(tokenBearer(req));
+      if (!s) return enviarJson(res, 401, { ok: false,
+        erro: 'Tua sessão expirou, recruta. Entra de novo pra trocar de servidor já logado.' });
+      const ticket = crypto.randomBytes(32).toString('hex');
+      if (ehServidorGlobal(req)) {
+        guardarTicket(hashTexto(ticket), s.key, s.username);
+        return enviarJson(res, 200, { ok: true, ticket, username: s.username });
+      }
+      // servidor local: registra o passe no global com o token de sync
+      const ligacao = stmtSync.buscarLigacao.get(s.key);
+      if (!ligacao) return enviarJson(res, 409, { ok: false, erro:
+        'Pra levar teu login junto, entra uma vez aqui com a mesma ' +
+        'conta e senha do servidor do jogo, recruta. Depois disso a ' +
+        'troca entra sozinha.' });
+      let registro;
+      try {
+        registro = await fetchGlobal('/api/ticket/registrar', { method: 'POST',
+          headers: { Authorization: 'Bearer ' + ligacao.token },
+          body: JSON.stringify({ ticketHash: hashTexto(ticket) }) });
+      } catch (e) {
+        return enviarJson(res, 502, { ok: false, erro:
+          'Não consegui avisar o servidor do jogo agora, recruta. ' +
+          'Confere a internet e toca de novo — ou vai mesmo assim e ' +
+          'entra lá com tua senha.' });
+      }
+      if (!registro.dados.ok) return enviarJson(res, 502, { ok: false, erro:
+        'O servidor do jogo não aceitou preparar teu login agora, ' +
+        'recruta. Toca de novo pra ir mesmo assim e entrar com tua senha.' });
+      return enviarJson(res, 200, { ok: true, ticket, username: s.username });
+    }
+    if (rota === '/api/ticket/registrar' && req.method === 'POST') {
+      // só servidor local com token de sync da conta registra passe
+      const registro = stmtSync.buscarToken.get(hashTexto(tokenBearer(req)));
+      if (!registro) return enviarJson(res, 401, { ok: false, erro: 'Token de sincronização inválido.' });
+      let dados;
+      try { dados = await lerJson(req, 4096); }
+      catch { return enviarJson(res, 400, { ok: false, erro: 'Pedido inválido.' }); }
+      if (!dados || !/^[0-9a-f]{64}$/.test(String(dados.ticketHash || '')))
+        return enviarJson(res, 400, { ok: false, erro: 'Pedido inválido.' });
+      const conta = stmt.buscarConta.get(registro.username_key);
+      if (!conta) return enviarJson(res, 401, { ok: false, erro: 'Conta não encontrada.' });
+      guardarTicket(dados.ticketHash, conta.username_key, conta.username);
+      return enviarJson(res, 200, { ok: true });
+    }
+    if (rota === '/api/ticket/resgatar' && req.method === 'POST') {
+      // server-to-server: o local apresenta o passe, o global consome
+      // e devolve conta + perfil + token de sync fresco pra ligar
+      if (req.headers['x-masmorras-sync'] !== '1')
+        return enviarJson(res, 403, { ok: false, erro: 'Rota só entre servidores.' });
+      let dados;
+      try { dados = await lerJson(req, 4096); }
+      catch { return enviarJson(res, 400, { ok: false, erro: 'Pedido inválido.' }); }
+      const reg = consumirTicket(dados && dados.ticket);
+      if (!reg) return enviarJson(res, 401, { ok: false, erro: ERRO_TICKET });
+      const conta = stmt.buscarConta.get(reg.key);
+      if (!conta) return enviarJson(res, 401, { ok: false, erro: ERRO_TICKET });
+      const tokenSync = crypto.randomBytes(32).toString('hex');
+      const agora = new Date().toISOString();
+      stmtSync.inserirToken.run({ hash: hashTexto(tokenSync), key: reg.key, agora });
+      stmtSync.podarTokens.run({ key: reg.key });
+      return enviarJson(res, 200, { ok: true, username: conta.username,
+        perfil: perfilDaConta(conta), tokenSync });
+    }
+    if (rota === '/api/ticket/entrar' && req.method === 'POST') {
+      if (authLimitado(ipDoPedido(req)))
+        return enviarJson(res, 429, { ok: false, erro: 'Muitas tentativas. Espere alguns minutos e tente de novo.' });
+      let dados;
+      try { dados = await lerJson(req, 4096); }
+      catch { return enviarJson(res, 400, { ok: false, erro: 'Pedido inválido.' }); }
+      if (!dados || !/^[0-9a-f]{64}$/.test(String(dados.ticket || '')))
+        return enviarJson(res, 400, { ok: false, erro: ERRO_TICKET });
+      if (ehServidorGlobal(req)) {
+        const reg = consumirTicket(dados.ticket);
+        if (!reg) return enviarJson(res, 401, { ok: false, erro: ERRO_TICKET });
+        const conta = stmt.buscarConta.get(reg.key);
+        if (!conta) return enviarJson(res, 401, { ok: false, erro: ERRO_TICKET });
+        return respostaLoginTicket(res, conta);
+      }
+      // servidor local: conta com esse nome aqui sem ligação não é
+      // tomada à força — confere ANTES de queimar o passe
+      const nomeDica = typeof dados.username === 'string' ? dados.username.trim() : '';
+      if (USERNAME_RE.test(nomeDica)) {
+        const existente = stmt.buscarConta.get(nomeDica.toLowerCase());
+        if (existente && !stmtSync.buscarLigacao.get(nomeDica.toLowerCase()))
+          return enviarJson(res, 409, { ok: false, erro:
+            'Já existe uma conta com esse nome neste servidor local, ' +
+            'recruta, e ela ainda não foi ligada ao servidor do jogo. ' +
+            'Entra uma vez aqui com tua conta e senha que ela liga — ' +
+            'depois a troca entra sozinha.' });
+      }
+      let resgate;
+      try {
+        resgate = await fetchGlobal('/api/ticket/resgatar', { method: 'POST',
+          body: JSON.stringify({ ticket: dados.ticket }) });
+      } catch (e) {
+        return enviarJson(res, 502, { ok: false, erro:
+          'O servidor do jogo não respondeu pra confirmar teu login, ' +
+          'recruta. Confere a internet deste computador e toca de ' +
+          'novo na aba de onde você veio — ou entra aqui com tua senha.' });
+      }
+      if (!resgate.dados.ok)
+        return enviarJson(res, resgate.status === 401 ? 401 : 502,
+          { ok: false, erro: resgate.dados.erro || ERRO_TICKET });
+      const username = resgate.dados.username;
+      const key = String(username).toLowerCase();
+      let conta = stmt.buscarConta.get(key);
+      const agora = new Date().toISOString();
+      if (!conta) {
+        // nasce importada, igual login com senha; a senha local é
+        // aleatória até o jogador entrar com a do global uma vez
+        // (o login confere lá e atualiza o hash daqui)
+        const salt = crypto.randomBytes(16).toString('hex');
+        const hash = await hashSenha(crypto.randomBytes(24).toString('hex'), salt);
+        const perfil = resgate.dados.perfil || null;
+        db.transaction(() => {
+          stmt.inserirConta.run({ key, username, salt, hash, agora });
+          stmt.atualizarProgresso.run({ key, progresso: JSON.stringify(perfil), agora });
+          stmtSync.salvarLigacao.run({ key, token: resgate.dados.tokenSync,
+            baseHash: hashPerfilTexto(JSON.stringify(perfil)),
+            aviso: 'Entrou com teu login do servidor do jogo, recruta — ' +
+              'progresso junto, sem digitar senha.', agora });
+        })();
+        conta = stmt.buscarConta.get(key);
+      } else if (stmtSync.buscarLigacao.get(key)) {
+        stmtSync.atualizarToken.run({ key, token: resgate.dados.tokenSync, agora });
+        try { await sincronizarConta(key); }
+        catch (e) { console.log('[ticket] sync ' + key + ': ' + e.message); }
+        conta = stmt.buscarConta.get(key);
+      } else {
+        return enviarJson(res, 409, { ok: false, erro:
+          'Já existe uma conta com esse nome neste servidor local, ' +
+          'recruta, e ela ainda não foi ligada ao servidor do jogo. ' +
+          'Entra uma vez aqui com tua conta e senha que ela liga.' });
+      }
+      return respostaLoginTicket(res, conta);
+    }
     if (rota === '/api/sync/autorizar' && req.method === 'POST') {
       const s = sessaoValida(tokenBearer(req));
       if (!s) return enviarJson(res, 401, { ok: false, erro: 'Sessão expirada. Entre de novo.' });
@@ -641,7 +833,25 @@ async function tratarApi(req, res, url) {
       const hash = await hashSenha(password, conta ? conta.salt : DUMMY_SALT);
       const esperado = Buffer.from(conta ? conta.hash : DUMMY_HASH, 'hex');
       const obtido = Buffer.from(hash, 'hex');
-      const ok = !!conta && esperado.length === obtido.length && crypto.timingSafeEqual(esperado, obtido);
+      let ok = !!conta && esperado.length === obtido.length && crypto.timingSafeEqual(esperado, obtido);
+      if (!ok && conta && !pedidoSync && SERVIDOR_GLOBAL !== '0' &&
+          stmtSync.buscarLigacao.get(key)) {
+        // conta ligada que nasceu pelo passe de entrada (senha local
+        // aleatória) ou senha trocada no global: confere lá e, se a
+        // senha é a do global, atualiza o hash daqui
+        try {
+          const confere = await fetchGlobal('/api/login', { method: 'POST',
+            body: JSON.stringify({ username, password }) });
+          if (confere.dados.ok) {
+            const salt = crypto.randomBytes(16).toString('hex');
+            stmt.atualizarSenha.run({ key, salt,
+              hash: await hashSenha(password, salt),
+              agora: new Date().toISOString() });
+            conta = stmt.buscarConta.get(key);
+            ok = true;
+          }
+        } catch (e) { console.log('[ticket] conferir senha ' + key + ': ' + e.message); }
+      }
       if (!ok) return enviarJson(res, 401, { ok: false, erro: 'Usuário ou senha incorretos.' });
       if (!pedidoSync) {
         // liga/reconcilia com o global sem travar a entrada se ele cair

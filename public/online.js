@@ -154,6 +154,93 @@ window.__onlServidor = { modo:onlServidor.modo, endereco:onlServidor.endereco,
 var ONL_AJUDA_LOCAL = "Confere: 1) este aparelho está na mesma rede " +
   "Wi-Fi do computador que roda o jogo; 2) o jogo está aberto/rodando " +
   "lá; 3) o endereço é o que aparece na tela dele (login ou pause).";
+/* Login que viaja junto (Caio, 2026-12-20): trocar de servidor já
+ * entra logado, sem digitar senha de novo. O passe de uso único vem
+ * no fragmento da URL (#entrar=...), que não vai pra servidor nem
+ * pra log; lê, apaga da barra de endereço na hora e guarda só em
+ * memória até o boot trocar ele por sessão. */
+var onlTicketEntrada = null;
+try{
+  var mTicket = /[#&]entrar=([0-9a-f]{64})/.exec(location.hash || "");
+  if (mTicket){
+    var mNome = /[#&]u=([^&]+)/.exec(location.hash || "");
+    onlTicketEntrada = { ticket:mTicket[1],
+      username:mNome ? decodeURIComponent(mNome[1]) : "" };
+    history.replaceState(null, "", location.pathname + location.search);
+  }
+}catch(e){}
+/* Tela de transição da troca de servidor (Caio, 2026-12-20): avisar
+ * o jogador que vai mudar de página, nunca pegar de surpresa. Mostra
+ * pra onde ele está indo, fica tempo suficiente pra ler (~1,5 s) com
+ * animação leve, e só então navega — já logado. Vale pra modal,
+ * convite e botão de procurar: todos passam por onlNavegarComLogin.
+ * O passe é pedido em paralelo, então a espera não soma com a rede. */
+var ONL_TRANSICAO_MS = 1500;
+var onlTransicionando = false;
+function onlMostrarTransicao(destino){
+  var proGlobal = destino.indexOf(ONL_URL_OFICIAL) === 0;
+  var el = document.getElementById("onlTransicao");
+  if (!el) return Date.now();
+  var titulo = document.getElementById("onlTransicaoTitulo");
+  var sub = document.getElementById("onlTransicaoSub");
+  if (titulo) titulo.textContent = proGlobal
+    ? "Voltando pro mundo lá fora…"
+    : "Indo pra mesma rede que seus amigos…";
+  if (sub) sub.textContent = proGlobal
+    ? "Trocando de página já logado, recruta — o que você ganhou " +
+      "aqui vai junto."
+    : "Trocando de página já logado, recruta — teu progresso, teus " +
+      "servos e teu ouro vão junto.";
+  el.hidden = false;
+  /* reinicia a animação de entrada mesmo se já estava visível */
+  el.classList.remove("onl-transicao-entra");
+  void el.offsetWidth;
+  el.classList.add("onl-transicao-entra");
+  window.__onlTransicao = { destino:destino, proGlobal:proGlobal,
+                            mostradaEm:Date.now() };
+  return Date.now();
+}
+function onlEsconderTransicao(){
+  var el = document.getElementById("onlTransicao");
+  if (el) el.hidden = true;
+  onlTransicionando = false;
+}
+function onlNavegarAposTransicao(destino, desde){
+  var espera = Math.max(0, ONL_TRANSICAO_MS - (Date.now() - desde));
+  setTimeout(function(){ location.href = destino; }, espera);
+}
+function onlNavegarComLogin(destino, avisar){
+  if (onlTransicionando) return; /* já trocando: clique repetido ignora */
+  onlTransicionando = true;
+  var desde = onlMostrarTransicao(destino);
+  if (!onlSession){ onlNavegarAposTransicao(destino, desde); return; }
+  if (window.__onlIrSemLogin === destino){
+    window.__onlIrSemLogin = null;
+    onlNavegarAposTransicao(destino, desde);
+    return;
+  }
+  onlFetch("/api/ticket/emitir", { method:"POST", corpo:{} })
+    .then(function(r){
+      if (r.dados && r.dados.ok && r.dados.ticket){
+        onlNavegarAposTransicao(destino + "#entrar=" + r.dados.ticket +
+          "&u=" + encodeURIComponent(r.dados.username || onlUsername || ""),
+          desde);
+        return;
+      }
+      onlEsconderTransicao();
+      window.__onlIrSemLogin = destino;
+      if (avisar) avisar((r.dados && r.dados.erro) ||
+        "Não consegui preparar teu login pra levar junto, recruta. " +
+        "Toca de novo pra ir mesmo assim e entrar com tua senha lá.");
+    })
+    .catch(function(){
+      onlEsconderTransicao();
+      window.__onlIrSemLogin = destino;
+      if (avisar) avisar("Não consegui preparar teu login pra levar " +
+        "junto, recruta. Toca de novo pra ir mesmo assim e entrar " +
+        "com tua senha lá.");
+    });
+}
 function onlAbrirServidorLocal(endereco, avisar, confirmarAntes){
   var norm = onlNormalizarEndereco(endereco);
   if (!norm){
@@ -184,7 +271,7 @@ function onlAbrirServidorLocal(endereco, avisar, confirmarAntes){
        servidor da rede de casa — o navegador bloqueia a sondagem.
        Navegar direto é o único caminho, e lá a detecção automática
        assume sem perguntar nada. */
-    location.href = destino;
+    onlNavegarComLogin(destino, avisar);
     return true;
   }
   if (avisar) avisar("Procurando o servidor local em " + norm + "…");
@@ -194,7 +281,7 @@ function onlAbrirServidorLocal(endereco, avisar, confirmarAntes){
     .then(function(r){ return r.json(); })
     .then(function(d){
       if (timer) clearTimeout(timer);
-      if (d && d.ok) location.href = destino;
+      if (d && d.ok) onlNavegarComLogin(destino, avisar);
       else if (avisar) avisar("Achei algo em " + norm + ", mas não é " +
         "o servidor do jogo. " + ONL_AJUDA_LOCAL);
     })
@@ -209,9 +296,18 @@ function onlAplicarServidor(modo, endereco, avisar){
   if (modo === "local") return onlAbrirServidorLocal(endereco, avisar);
   try{ localStorage.setItem(ONL_SERVIDOR_KEY,
     JSON.stringify({ modo:"oficial", endereco:onlServidor.endereco || "" })); }catch(e){}
+  if (onlServidor.detectado){
+    /* volta pro global já logado: passe emitido aqui, registrado lá */
+    onlNavegarComLogin(ONL_URL_OFICIAL + "/", avisar);
+    return true;
+  }
   try{ localStorage.removeItem(ONL_SESSAO_KEY); }catch(e){}
-  if (onlServidor.detectado) location.href = ONL_URL_OFICIAL + "/";
-  else location.reload();
+  /* recarregar também é mudar de página: avisa antes, sem surpresa */
+  if (onlTransicionando) return true;
+  onlTransicionando = true;
+  var desde = onlMostrarTransicao(ONL_URL_OFICIAL + "/");
+  setTimeout(function(){ location.reload(); },
+    Math.max(0, ONL_TRANSICAO_MS - (Date.now() - desde)));
   return true;
 }
 /* chaves que o jogo offline guarda no localStorage (ver index.html) */
@@ -320,6 +416,54 @@ var onlCss = [
 ".onl-servidor details{margin:10px auto 0;max-width:360px;text-align:left}",
 ".onl-servidor summary{cursor:pointer;font-weight:800;color:#c9ab7c;font-size:13.5px;min-height:40px;display:flex;align-items:center}",
 ".onl-servidor .onl-serv-avancado .onl-dica{text-align:left}",
+/* troca de servidor acessível no lobby (Caio, 2026-12-20): botão
+   visível no HUD do lobby, modal claro — nada enterrado em pause */
+".onl-serv-btn{font-family:inherit;cursor:pointer;min-height:44px;text-align:left}",
+".onl-serv-btn .onl-serv-btn-txt{white-space:nowrap;color:#ffb03a}",
+".onl-modal-serv{position:fixed;inset:0;z-index:65;display:grid;place-items:center;",
+" padding:10px;background:rgba(16,10,6,.78)}",
+".onl-modal-serv[hidden]{display:none}",
+".onl-modal-serv .onl-placa{width:min(470px,96vw);max-height:calc(100dvh - 20px);overflow:auto}",
+".onl-qr{display:block;margin:4px auto 8px;width:168px;height:168px;",
+" background:#fff8e6;border:3px solid #2a1a12;border-radius:8px;padding:6px}",
+".onl-qr[hidden]{display:none}",
+".onl-modal-serv .onl-servidor{margin-top:4px;padding-top:0;border-top:0}",
+".onl-modal-serv .onl-servidor .onl-btn{display:block;width:100%;max-width:400px;",
+" margin:7px auto;min-height:52px;font-size:16px}",
+".onl-modal-aviso{display:none;max-width:400px;margin:10px auto 0;background:#f3e5c3;",
+" color:#3a2a16;border:2.5px solid #2a1a12;border-radius:5px 14px 6px 15px;",
+" padding:9px 13px;font-weight:700;font-size:14.5px;line-height:1.45}",
+".onl-modal-aviso.show{display:block}",
+".onl-modal-fechar{margin-top:12px}",
+/* transição de troca de servidor: tela cheia por cima de tudo (modal
+   inclusive), placa no tom do jogo, animação leve de entrada */
+".onl-transicao{position:fixed;inset:0;z-index:80;display:grid;place-items:center;",
+" padding:16px;background:rgba(16,10,6,.97);text-align:center}",
+".onl-transicao[hidden]{display:none}",
+".onl-transicao-placa{width:min(520px,94vw);color:#3a2a16;background:#f3e5c3;",
+" border:4px solid #2a1a12;border-radius:8px 30px 10px 32px;",
+" box-shadow:0 14px 0 rgba(0,0,0,.45);padding:26px 28px 24px;transform:rotate(-1deg)}",
+".onl-transicao h2{margin:0 0 8px;font-family:'Luckiest Guy',Spectral,serif;",
+" font-weight:400;font-size:clamp(26px,5.4vw,40px);line-height:1.12;color:#6e3410}",
+".onl-transicao p{margin:0;font-size:16px;font-weight:700;color:#5a4632;line-height:1.45}",
+".onl-transicao-pontos{display:flex;gap:9px;justify-content:center;margin:18px 0 2px}",
+".onl-transicao-pontos i{width:13px;height:13px;border-radius:50%;background:#ff8a1f;",
+" border:2.5px solid #2a1a12;animation:onlTransicaoPula .9s ease-in-out infinite}",
+".onl-transicao-pontos i:nth-child(2){animation-delay:.15s;background:#ffb03a}",
+".onl-transicao-pontos i:nth-child(3){animation-delay:.3s;background:#57b84a}",
+"@keyframes onlTransicaoPula{0%,100%{transform:translateY(0)}50%{transform:translateY(-9px)}}",
+"@keyframes onlTransicaoEntra{from{opacity:0}to{opacity:1}}",
+".onl-transicao-entra{animation:onlTransicaoEntra .18s ease-out}",
+"@media (prefers-reduced-motion:reduce){",
+" .onl-transicao-pontos i{animation:none}",
+" .onl-transicao-entra{animation:none}",
+"}",
+"@media (orientation:landscape) and (max-height:540px){",
+" .onl-modal-serv .onl-placa{padding:12px 18px}",
+" .onl-modal-serv .onl-placa h1{font-size:22px}",
+" .onl-modal-serv .onl-servidor .onl-btn{min-height:46px;font-size:14.5px;margin:5px auto}",
+" .onl-serv-btn{min-height:40px}",
+"}",
 ".onl-campo select{width:100%;min-height:48px;border-radius:10px;padding:10px 14px;",
 " font:inherit;font-weight:700;color:#3a2a16;background:#f3e5c3;",
 " border:2.5px solid #2a1a12;box-sizing:border-box}",
@@ -558,8 +702,38 @@ onlHudEl.innerHTML =
   '<button type="button" class="onl-chip onl-voz" id="onlVozBtn" hidden ' +
   'aria-pressed="false" title="Microfone da call do time">' +
   '<span class="onl-voz-icone" id="onlVozIcone"></span>' +
-  '<span class="onl-voz-txt" id="onlVozTxt">Call</span></button>';
+  '<span class="onl-voz-txt" id="onlVozTxt">Call</span></button>' +
+  '<button type="button" class="onl-chip onl-serv-btn" id="onlServidorBtn" ' +
+  'title="Trocar entre servidor do jogo e servidor local da rede">' +
+  '<span class="onl-ponto on"></span>' +
+  '<span class="onl-serv-btn-txt" id="onlServidorBtnTxt">Servidor</span></button>';
 onlStage.appendChild(onlHudEl);
+
+var onlModalServEl = document.createElement("div");
+onlModalServEl.className = "onl-modal-serv";
+onlModalServEl.hidden = true;
+onlModalServEl.innerHTML =
+  '<div class="onl-placa" role="dialog" aria-label="Trocar de servidor" tabindex="-1">' +
+  "<h1>Trocar de servidor</h1>" +
+  '<div class="onl-servidor" id="onlServidorBlocoModal"></div>' +
+  '<div class="onl-modal-aviso" id="onlModalAviso" role="alert"></div>' +
+  '<button type="button" class="onl-btn menor onl-modal-fechar" ' +
+  'id="onlModalFechar">FECHAR</button></div>';
+onlStage.appendChild(onlModalServEl);
+
+var onlTransicaoEl = document.createElement("div");
+onlTransicaoEl.className = "onl-transicao";
+onlTransicaoEl.id = "onlTransicao";
+onlTransicaoEl.hidden = true;
+onlTransicaoEl.setAttribute("role", "alert");
+onlTransicaoEl.setAttribute("aria-live", "polite");
+onlTransicaoEl.innerHTML =
+  '<div class="onl-transicao-placa">' +
+  '<h2 id="onlTransicaoTitulo">Indo pra outro mundo…</h2>' +
+  '<p id="onlTransicaoSub">Trocando de página já logado, recruta.</p>' +
+  '<div class="onl-transicao-pontos" aria-hidden="true">' +
+  "<i></i><i></i><i></i></div></div>";
+onlStage.appendChild(onlTransicaoEl);
 
 var onlCartaoEl = document.createElement("div");
 onlCartaoEl.className = "onl-cartao";
@@ -1151,6 +1325,234 @@ onlEl("onlAbaCriar").addEventListener("click", function(){ onlModoContaUI("criar
 });
 onlEl("onlContaBtn").addEventListener("click", onlSubmeterConta);
 
+/* QR code do endereço local (Caio, 2026-12-20): no celular Android o
+ * nome masmorras.local NÃO resolve (DNS_PROBE_FINISHED_NXDOMAIN na
+ * mão do Caio) — o caminho de um toque pro celular é a câmera no QR
+ * da tela de quem hospeda. Encoder próprio, sem dependência: byte
+ * mode, correção M, versões 1-10 (endereço local cabe folgado). */
+var ONL_QR_TABELA = [ /* [totalCodewords, ecPorBloco, [[blocos, dadosPorBloco],...]] */
+  [26,10,[[1,16]]],[44,16,[[1,28]]],[70,26,[[1,44]]],[100,18,[[2,32]]],
+  [134,24,[[2,43]]],[172,16,[[4,27]]],[196,18,[[4,31]]],
+  [242,22,[[2,38],[2,39]]],[292,22,[[3,36],[2,37]]],[346,26,[[4,43],[1,44]]]
+];
+var ONL_QR_ALINHA = [[],[6,18],[6,22],[6,26],[6,30],[6,34],
+  [6,22,38],[6,24,42],[6,26,46],[6,28,50]];
+var ONL_QR_RESTO = [0,7,7,7,7,7,0,0,0,0];
+var ONL_QR_VERSAO_INFO = {7:0x07C94,8:0x085BC,9:0x09A99,10:0x0A4D3};
+var onlQrExp = [], onlQrLog = [];
+(function(){
+  var x = 1;
+  for (var i = 0; i < 255; i++){
+    onlQrExp[i] = x; onlQrLog[x] = i;
+    x <<= 1; if (x & 0x100) x ^= 0x11D;
+  }
+  for (var j = 255; j < 512; j++) onlQrExp[j] = onlQrExp[j - 255];
+})();
+function onlQrMul(a, b){ return (!a || !b) ? 0 : onlQrExp[onlQrLog[a] + onlQrLog[b]]; }
+function onlQrEc(dados, nEc){
+  var gen = [1];
+  for (var i = 0; i < nEc; i++){
+    var novo = new Array(gen.length + 1).fill(0);
+    for (var j = 0; j < gen.length; j++){
+      novo[j] ^= onlQrMul(gen[j], onlQrExp[i]);
+      novo[j + 1] ^= gen[j];
+    }
+    gen = novo;
+  }
+  var resto = new Array(nEc).fill(0);
+  dados.forEach(function(b){
+    var fator = b ^ resto.shift();
+    resto.push(0);
+    for (var k = 0; k < nEc; k++)
+      resto[k] ^= onlQrMul(gen[nEc - 1 - k], fator);
+  });
+  return resto;
+}
+function onlQrMatriz(texto){
+  var bytes = [];
+  for (var i = 0; i < texto.length; i++){
+    var c = texto.charCodeAt(i);
+    if (c < 0x80) bytes.push(c);
+    else if (c < 0x800){ bytes.push(0xC0 | (c >> 6), 0x80 | (c & 63)); }
+    else bytes.push(0xE0 | (c >> 12), 0x80 | ((c >> 6) & 63), 0x80 | (c & 63));
+  }
+  var versao = 0, tabela = null, capacidade = 0;
+  for (var v = 1; v <= 10; v++){
+    var t = ONL_QR_TABELA[v - 1];
+    var dadosTotal = t[2].reduce(function(s, g){ return s + g[0] * g[1]; }, 0);
+    var bitsCab = 4 + (v < 10 ? 8 : 16);
+    if (bitsCab + bytes.length * 8 <= dadosTotal * 8){
+      versao = v; tabela = t; capacidade = dadosTotal; break;
+    }
+  }
+  if (!versao) return null;
+  var bits = [];
+  function empurrar(valor, n){
+    for (var k = n - 1; k >= 0; k--) bits.push((valor >> k) & 1);
+  }
+  empurrar(0x4, 4); /* byte mode */
+  empurrar(bytes.length, versao < 10 ? 8 : 16);
+  bytes.forEach(function(b){ empurrar(b, 8); });
+  var teto = capacidade * 8;
+  empurrar(0, Math.min(4, teto - bits.length));
+  while (bits.length % 8) bits.push(0);
+  var dadosCw = [];
+  for (var d = 0; d < bits.length; d += 8){
+    var cw = 0;
+    for (var b2 = 0; b2 < 8; b2++) cw = (cw << 1) | bits[d + b2];
+    dadosCw.push(cw);
+  }
+  for (var p = 0; dadosCw.length < capacidade; p++)
+    dadosCw.push(p % 2 ? 0x11 : 0xEC);
+  var blocos = [], pos = 0;
+  tabela[2].forEach(function(g){
+    for (var n = 0; n < g[0]; n++){
+      var bloco = dadosCw.slice(pos, pos + g[1]); pos += g[1];
+      blocos.push({ dados:bloco, ec:onlQrEc(bloco, tabela[1]) });
+    }
+  });
+  var finais = [];
+  var maxDados = Math.max.apply(null, blocos.map(function(b){ return b.dados.length; }));
+  for (var m = 0; m < maxDados; m++)
+    blocos.forEach(function(b){ if (m < b.dados.length) finais.push(b.dados[m]); });
+  for (var e = 0; e < tabela[1]; e++)
+    blocos.forEach(function(b){ finais.push(b.ec[e]); });
+  var fluxo = [];
+  finais.forEach(function(cw){ empurrarFluxo(cw); });
+  function empurrarFluxo(cw){
+    for (var k = 7; k >= 0; k--) fluxo.push((cw >> k) & 1);
+  }
+  for (var r = 0; r < ONL_QR_RESTO[versao - 1]; r++) fluxo.push(0);
+
+  var tam = versao * 4 + 17;
+  function montar(mascara){
+    var mod = [], fun = [];
+    for (var y = 0; y < tam; y++){
+      mod.push(new Array(tam).fill(false));
+      fun.push(new Array(tam).fill(false));
+    }
+    function por(x, y, valor){
+      if (x >= 0 && x < tam && y >= 0 && y < tam){
+        mod[y][x] = !!valor; fun[y][x] = true;
+      }
+    }
+    function buscador(cx, cy){
+      for (var dy = -4; dy <= 4; dy++) for (var dx = -4; dx <= 4; dx++){
+        var dist = Math.max(Math.abs(dx), Math.abs(dy));
+        por(cx + dx, cy + dy, dist !== 2 && dist !== 4);
+      }
+    }
+    buscador(3, 3); buscador(tam - 4, 3); buscador(3, tam - 4);
+    for (var i2 = 0; i2 < tam; i2++){
+      if (!fun[6][i2]) por(i2, 6, i2 % 2 === 0);
+      if (!fun[i2][6]) por(6, i2, i2 % 2 === 0);
+    }
+    var centros = ONL_QR_ALINHA[versao - 1];
+    centros.forEach(function(cy){
+      centros.forEach(function(cx){
+        if (fun[cy][cx]) return;
+        for (var dy = -2; dy <= 2; dy++) for (var dx = -2; dx <= 2; dx++)
+          por(cx + dx, cy + dy, Math.max(Math.abs(dx), Math.abs(dy)) !== 1);
+      });
+    });
+    for (var f = 0; f < 9; f++){ fun[8][f] = true; fun[f][8] = true; }
+    for (var f2 = 0; f2 < 8; f2++){
+      fun[8][tam - 1 - f2] = true; fun[tam - 1 - f2][8] = true;
+    }
+    por(8, tam - 8, true); /* módulo escuro */
+    if (versao >= 7){
+      var info = ONL_QR_VERSAO_INFO[versao];
+      for (var vi = 0; vi < 18; vi++){
+        var bit = (info >> vi) & 1;
+        por(Math.floor(vi / 3), vi % 3 + tam - 11, bit);
+        por(vi % 3 + tam - 11, Math.floor(vi / 3), bit);
+      }
+    }
+    var idx = 0;
+    for (var direita = tam - 1; direita >= 1; direita -= 2){
+      if (direita === 6) direita = 5;
+      for (var vert = 0; vert < tam; vert++){
+        for (var j2 = 0; j2 < 2; j2++){
+          var x = direita - j2;
+          var sobe = ((direita + 1) & 2) === 0;
+          var y = sobe ? tam - 1 - vert : vert;
+          if (fun[y][x]) continue;
+          var bit2 = idx < fluxo.length ? fluxo[idx++] : 0;
+          var inverte;
+          switch (mascara){
+            case 0: inverte = (x + y) % 2 === 0; break;
+            case 1: inverte = y % 2 === 0; break;
+            case 2: inverte = x % 3 === 0; break;
+            case 3: inverte = (x + y) % 3 === 0; break;
+            case 4: inverte = (Math.floor(y / 2) + Math.floor(x / 3)) % 2 === 0; break;
+            case 5: inverte = (x * y) % 2 + (x * y) % 3 === 0; break;
+            case 6: inverte = ((x * y) % 2 + (x * y) % 3) % 2 === 0; break;
+            default: inverte = ((x + y) % 2 + (x * y) % 3) % 2 === 0;
+          }
+          mod[y][x] = !!(bit2 ^ (inverte ? 1 : 0));
+        }
+      }
+    }
+    /* formato: correção M = 00, BCH + máscara fixa */
+    var dadosFmt = mascara; /* (00 << 3) | mascara */
+    var restoFmt = dadosFmt;
+    for (var fb = 0; fb < 10; fb++)
+      restoFmt = (restoFmt << 1) ^ ((restoFmt >> 9) * 0x537);
+    var fmt = ((dadosFmt << 10) | restoFmt) ^ 0x5412;
+    function bitFmt(i3){ return ((fmt >> i3) & 1) === 1; }
+    for (var i4 = 0; i4 <= 5; i4++) por(8, i4, bitFmt(i4));
+    por(8, 7, bitFmt(6)); por(8, 8, bitFmt(7)); por(7, 8, bitFmt(8));
+    for (var i5 = 9; i5 < 15; i5++) por(14 - i5, 8, bitFmt(i5));
+    for (var i6 = 0; i6 < 8; i6++) por(tam - 1 - i6, 8, bitFmt(i6));
+    for (var i7 = 8; i7 < 15; i7++) por(8, tam - 15 + i7, bitFmt(i7));
+    por(8, tam - 8, true);
+    return mod;
+  }
+  function penalidade(mod){
+    var pontos = 0, escuros = 0;
+    for (var y = 0; y < tam; y++){
+      var corrida = 1;
+      for (var x = 0; x < tam; x++){
+        if (mod[y][x]) escuros++;
+        if (x > 0 && mod[y][x] === mod[y][x - 1]) corrida++;
+        else { if (corrida >= 5) pontos += corrida - 2; corrida = 1; }
+        if (x > 0 && y > 0 && mod[y][x] === mod[y][x - 1] &&
+            mod[y][x] === mod[y - 1][x] && mod[y][x] === mod[y - 1][x - 1])
+          pontos += 3;
+      }
+      if (corrida >= 5) pontos += corrida - 2;
+    }
+    var pct = escuros * 100 / (tam * tam);
+    pontos += Math.floor(Math.abs(pct - 50) / 5) * 10;
+    return pontos;
+  }
+  var melhor = null, melhorPontos = Infinity;
+  for (var masc = 0; masc < 8; masc++){
+    var candidato = montar(masc);
+    var pts = penalidade(candidato);
+    if (pts < melhorPontos){ melhorPontos = pts; melhor = candidato; }
+  }
+  return { tamanho:tam, modulos:melhor };
+}
+function onlDesenharQr(canvas, texto){
+  var qr = onlQrMatriz(texto);
+  if (!qr || !canvas) return false;
+  var margem = 2, escala = 8;
+  canvas.width = (qr.tamanho + margem * 2) * escala;
+  canvas.height = canvas.width;
+  var ctx = canvas.getContext("2d");
+  ctx.fillStyle = "#fff8e6";
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.fillStyle = "#2a1a12";
+  for (var y = 0; y < qr.tamanho; y++)
+    for (var x = 0; x < qr.tamanho; x++)
+      if (qr.modulos[y][x])
+        ctx.fillRect((x + margem) * escala, (y + margem) * escala, escala, escala);
+  canvas.setAttribute("aria-label", "QR code do endereço " + texto);
+  return true;
+}
+window.__onlQr = { matriz:onlQrMatriz };
+
 /* troca de servidor: mesmo bloco guiado no login e nas configs
  * (pause). Ninguém digita IP no caminho principal (Caio, 2026-12-20). */
 function onlHtmlAvancado(sufixo){
@@ -1170,8 +1572,8 @@ function onlHtmlAvancado(sufixo){
 function onlHtmlBlocoServidor(sufixo){
   var explica = '<p class="onl-serv-explica">Servidor local é jogar ' +
     "com amigos na mesma rede Wi-Fi, num computador aí da casa. " +
-    "Entra com a mesma conta do servidor do jogo: teu progresso vem " +
-    "junto e o que ganhar aqui volta pra lá sozinho.</p>";
+    "Trocando, teu login vai junto: já entra logado, sem digitar " +
+    "senha de novo, e teu progresso acompanha dos dois lados.</p>";
   if (onlServidor.detectado){
     return '<p class="onl-serv-status">Você está no servidor local ' +
       "desta rede</p>" + explica +
@@ -1179,8 +1581,15 @@ function onlHtmlBlocoServidor(sufixo){
       "este endereço no navegador dele, na mesma Wi-Fi:</p>" +
       '<span class="onl-serv-endereco" id="onlServidorCompartilhar' +
       sufixo + '">http://' + onlEsc(location.host) + "/</span>" +
+      '<canvas class="onl-qr" id="onlServidorQr' + sufixo + '" ' +
+      'role="img" aria-label="QR code do endereço do servidor local"></canvas>' +
+      '<p class="onl-serv-explica">No celular, o caminho de um toque é ' +
+      "apontar a câmera pra este código: ele abre o jogo já neste " +
+      "servidor. Depois é só entrar com a conta de cada um.</p>" +
       '<button type="button" class="onl-btn azul menor" ' +
       'id="onlServidorCopiar' + sufixo + '">COPIAR ENDEREÇO</button>' +
+      '<button type="button" class="onl-btn azul menor" ' +
+      'id="onlServidorCompartilharBtn' + sufixo + '">COMPARTILHAR ENDEREÇO</button>' +
       '<button type="button" class="onl-btn menor" ' +
       'id="onlServidorOficial' + sufixo + '">IR PRO SERVIDOR DO JOGO</button>' +
       '<div id="onlServidorVizinhos' + sufixo + '"></div>' +
@@ -1195,11 +1604,28 @@ function onlHtmlBlocoServidor(sufixo){
       'id="onlServidorOficial' + sufixo + '">VOLTAR PRO SERVIDOR DO JOGO</button>' +
       onlHtmlAvancado(sufixo);
   }
+  var ehAndroid = /Android/i.test(navigator.userAgent || "");
   var salvo = onlServidor.endereco
-    ? '<button type="button" class="onl-btn menor" ' +
-      'id="onlServidorAbrirSalvo' + sufixo + '">ABRIR O SERVIDOR LOCAL ' +
+    ? '<button type="button" class="onl-btn ' + (ehAndroid ? "azul " : "") +
+      'menor" id="onlServidorAbrirSalvo' + sufixo + '">ABRIR O SERVIDOR LOCAL ' +
       "DA ÚLTIMA VEZ (" + onlEsc(onlServidor.endereco) + ")</button>"
     : "";
+  if (ehAndroid){
+    /* Android/Chrome não resolve nome .local (confirmado pelo Caio:
+     * DNS_PROBE_FINISHED_NXDOMAIN) — oferecer masmorras.local como
+     * caminho principal no celular é mandar o jogador pra página de
+     * erro. Principal aqui: QR da tela do host / último servidor. */
+    return '<p class="onl-serv-status">Você está no servidor do jogo ' +
+      "(oficial)</p>" + explica + salvo +
+      '<p class="onl-serv-explica">Pra entrar no servidor de um amigo ' +
+      "nesta Wi-Fi, aponta a câmera do celular pro <b>QR code</b> que " +
+      "aparece na tela do computador que está rodando o jogo (login, " +
+      "pause ou botão Servidor no lobby dele). Ele abre o jogo já no " +
+      "servidor local, sem digitar nada. Nome de rede tipo " +
+      "masmorras.local não funciona no Android, por isso ele não é " +
+      "oferecido aqui.</p>" +
+      onlHtmlAvancado(sufixo);
+  }
   /* Descoberta automática (Caio, 2026-12-20): o servidor se anuncia
    * na rede pelo nome fixo masmorras.local. O navegador não deixa esta
    * página (https) sondar a rede de casa, então o botão abre esse nome
@@ -1211,10 +1637,9 @@ function onlHtmlBlocoServidor(sufixo){
     "NESTA REDE</button>" + salvo +
     '<p class="onl-serv-explica">O servidor se anuncia sozinho na ' +
     "rede pelo nome <b>masmorras.local</b> — o botão abre esse nome. " +
-    "Se der página de erro, ou não houver servidor nesta rede, ou " +
-    "este aparelho não entende nome de rede (acontece em alguns " +
-    "celulares): aí abre o endereço que aparece na tela de login/" +
-    "pause do computador que está rodando o jogo, na mesma Wi-Fi.</p>" +
+    "Se der página de erro, ou não houver servidor nesta rede: " +
+    "aponta a câmera pro QR code na tela do computador que está " +
+    "rodando o jogo, na mesma Wi-Fi.</p>" +
     onlHtmlAvancado(sufixo);
 }
 function onlLigarBlocoServidor(sufixo){
@@ -1223,6 +1648,11 @@ function onlLigarBlocoServidor(sufixo){
   bloco.innerHTML = onlHtmlBlocoServidor(sufixo);
   function avisar(msg){
     if (sufixo === "Login") onlErroConta(msg);
+    else if (sufixo === "Modal"){
+      var aviso = onlEl("onlModalAviso");
+      if (aviso){ aviso.textContent = msg || ""; aviso.classList.toggle("show", !!msg); }
+      else onlToast(msg, "#ffb03a");
+    }
     else onlToast(msg, "#ffb03a");
   }
   var btnSalvo = onlEl("onlServidorAbrirSalvo" + sufixo);
@@ -1243,6 +1673,25 @@ function onlLigarBlocoServidor(sufixo){
     onlAbrirServidorLocal(inp.value, avisar, true);
   });
   var caixa = onlEl("onlServidorCompartilhar" + sufixo);
+  var qrCanvas = onlEl("onlServidorQr" + sufixo);
+  function desenharQrDoEndereco(){
+    if (qrCanvas && caixa)
+      qrCanvas.hidden = !onlDesenharQr(qrCanvas, caixa.textContent.trim());
+  }
+  desenharQrDoEndereco();
+  var btnCompartilhar = onlEl("onlServidorCompartilharBtn" + sufixo);
+  if (btnCompartilhar && caixa) btnCompartilhar.addEventListener("click", function(){
+    var txt = caixa.textContent.trim();
+    if (navigator.share){
+      navigator.share({ title:"RPG de Masmorras — servidor local",
+        text:"Entra no meu servidor local do RPG de Masmorras, na mesma Wi-Fi:",
+        url:txt }).catch(function(){});
+    } else if (navigator.clipboard && navigator.clipboard.writeText){
+      navigator.clipboard.writeText(txt).then(function(){
+        avisar("Endereço copiado, recruta: " + txt);
+      }, function(){ avisar("Copia daqui, recruta: " + txt); });
+    } else avisar("Copia daqui, recruta: " + txt);
+  });
   var btnCopiar = onlEl("onlServidorCopiar" + sufixo);
   if (btnCopiar && caixa) btnCopiar.addEventListener("click", function(){
     var txt = caixa.textContent.trim();
@@ -1261,8 +1710,10 @@ function onlLigarBlocoServidor(sufixo){
       .then(function(d){
         if (!d || !d.ok) return;
         if (caixa && /^(localhost|127\.|::1)/.test(location.hostname) &&
-            d.enderecos && d.enderecos.length)
+            d.enderecos && d.enderecos.length){
           caixa.textContent = d.enderecos[0];
+          desenharQrDoEndereco(); /* QR com o IP real da rede */
+        }
         var viz = onlEl("onlServidorVizinhos" + sufixo);
         if (viz && d.vizinhos && d.vizinhos.length){
           viz.innerHTML = '<p class="onl-serv-explica">Outros ' +
@@ -1287,6 +1738,110 @@ function onlLigarBlocoServidor(sufixo){
   }
 }
 onlLigarBlocoServidor("Login");
+/* botão visível no lobby + modal (Caio, 2026-12-20): servidor atual,
+ * global, procurar nesta rede, encontrados e entrar já logado — o
+ * mesmo bloco guiado do login/pause, sem enterrar em config */
+function onlAtualizarBotaoServidor(){
+  var btn = onlEl("onlServidorBtn"), txt = onlEl("onlServidorBtnTxt");
+  if (!btn || !txt) return;
+  txt.textContent = onlServidor.detectado
+    ? "Servidor local · trocar" : "Servidor do jogo · trocar";
+  btn.hidden = !(onlComecou && (scene === "lobby" || scene === "biblioteca"));
+}
+function onlAbrirModalServidor(){
+  var aviso = onlEl("onlModalAviso");
+  if (aviso){ aviso.textContent = ""; aviso.classList.remove("show"); }
+  onlLigarBlocoServidor("Modal");
+  onlModalServEl.hidden = false;
+  var placa = onlModalServEl.querySelector(".onl-placa");
+  if (placa){ placa.scrollTop = 0; placa.focus({ preventScroll:true }); }
+}
+function onlFecharModalServidor(){ onlModalServEl.hidden = true; }
+onlEl("onlServidorBtn").addEventListener("click", onlAbrirModalServidor);
+onlEl("onlModalFechar").addEventListener("click", onlFecharModalServidor);
+onlModalServEl.addEventListener("click", function(e){
+  if (e.target === onlModalServEl) onlFecharModalServidor();
+});
+document.addEventListener("keydown", function(e){
+  if (e.key === "Escape" && !onlModalServEl.hidden) onlFecharModalServidor();
+});
+setInterval(onlAtualizarBotaoServidor, 400);
+onlAtualizarBotaoServidor();
+
+/* Convite proativo (Caio, 2026-12-20): o jogo detecta servidor local
+ * e PERGUNTA se quer se juntar aos amigos na mesma Wi-Fi, sem o
+ * jogador precisar procurar. Limite honesto do navegador: a página
+ * oficial (https) NÃO pode sondar a rede de casa — lá não há como
+ * saber se existe servidor local agora, então o convite é pro
+ * servidor local da última vez (conhecido neste aparelho). Já quem
+ * está num servidor local ouve os vizinhos de verdade (o servidor
+ * escuta a rede) e o convite é pro servidor encontrado. Não
+ * incomodar: dispensou, não pergunta de novo na sessão; no máximo
+ * 1 convite por servidor encontrado. */
+var onlConviteServEl = document.createElement("div");
+onlConviteServEl.className = "onl-convite";
+onlConviteServEl.hidden = true;
+onlStage.appendChild(onlConviteServEl);
+function onlConviteDispensado(chave){
+  try{ return sessionStorage.getItem("onl-convite-serv-" + chave) === "1"; }
+  catch(e){ return false; }
+}
+function onlDispensarConvite(chave){
+  try{ sessionStorage.setItem("onl-convite-serv-" + chave, "1"); }catch(e){}
+}
+function onlMostrarConviteServidor(chave, texto, endereco){
+  if (!onlConviteServEl.hidden) return;
+  if (onlConviteDispensado(chave)) return;
+  onlDispensarConvite(chave); /* 1 convite por servidor, mesmo ignorado */
+  onlConviteServEl.innerHTML = "<p>" + texto + "</p>" +
+    '<div class="onl-linha">' +
+    '<button type="button" class="onl-btn menor" id="onlConviteServEntrar">' +
+    "ENTRAR JÁ LOGADO</button>" +
+    '<button type="button" class="onl-btn azul menor" id="onlConviteServNao">' +
+    "AGORA NÃO</button></div>";
+  onlConviteServEl.hidden = false;
+  onlEl("onlConviteServEntrar").addEventListener("click", function(){
+    onlConviteServEl.hidden = true;
+    onlAbrirServidorLocal(endereco, function(msg){ onlToast(msg, "#ffb03a"); });
+  });
+  onlEl("onlConviteServNao").addEventListener("click", function(){
+    onlConviteServEl.hidden = true;
+  });
+}
+var onlUltimaBuscaVizinhos = 0;
+setInterval(function(){
+  if (!onlComecou || !onlSession) return;
+  if (scene !== "lobby" && scene !== "biblioteca") return;
+  if (!onlModalServEl.hidden || !onlConviteServEl.hidden) return;
+  if (onlServidor.detectado){
+    if (Date.now() - onlUltimaBuscaVizinhos < 15000) return;
+    onlUltimaBuscaVizinhos = Date.now();
+    fetch("/api/rede-local").then(function(r){ return r.json(); })
+      .then(function(d){
+        if (!d || !d.ok || !d.vizinhos || !d.vizinhos.length) return;
+        for (var i = 0; i < d.vizinhos.length; i++){
+          var v = d.vizinhos[i];
+          var end = String(v.endereco || "").replace(/^https?:\/\//, "");
+          if (!end || onlConviteDispensado(end)) continue;
+          onlMostrarConviteServidor(end,
+            "Achei outro servidor nesta rede, recruta: <b>" +
+            onlEsc(String(v.nome || "servidor da rede")) + "</b>" +
+            (v.jogadores ? " com " + Number(v.jogadores) +
+              (Number(v.jogadores) === 1 ? " jogador" : " jogadores") : "") +
+            ". Quer se juntar aos amigos na mesma Wi-Fi? Teu login " +
+            "vai junto, sem digitar senha.", end);
+          break;
+        }
+      }).catch(function(){});
+  } else if (onlServidor.endereco &&
+             onlServidor.endereco !== location.host){
+    onlMostrarConviteServidor(onlServidor.endereco,
+      "Você já jogou num servidor local, recruta (" +
+      onlEsc(onlServidor.endereco) + "). Se teus amigos estão nele " +
+      "nesta Wi-Fi, quer se juntar? Teu login vai junto, sem " +
+      "digitar senha.", onlServidor.endereco);
+  }
+}, 4000);
 /* configs = pause do jogo (index.html): injeta o bloco do servidor
  * quando o pause abre, sem tocar no HTML do jogo offline */
 (function onlInjetarServidorNoPause(){
@@ -4265,6 +4820,52 @@ document.addEventListener("visibilitychange", function(){
 
 /* sessão salva no aparelho: valida e entra direto, sem piscar formulário */
 (function onlBoot(){
+  if (onlTicketEntrada){
+    /* veio trocando de servidor: entra com o passe, sem senha */
+    var passe = onlTicketEntrada;
+    onlTicketEntrada = null;
+    onlEl("onlContaBtn").disabled = true;
+    onlEl("onlContaBtn").textContent = "ENTRANDO…";
+    onlErroConta("Entrando com tua conta, recruta — sem digitar senha…");
+    if (passe.username) onlEl("onlUsuario").value = passe.username;
+    onlFetch("/api/ticket/entrar", { method:"POST",
+      corpo:{ ticket:passe.ticket, username:passe.username } })
+      .then(function(r){
+        onlEl("onlContaBtn").disabled = false;
+        onlModoContaUI("entrar");
+        if (!r.dados.ok || !r.dados.session){
+          onlErroConta(r.dados.erro ||
+            "Não deu pra entrar com teu login da outra aba, recruta. " +
+            "Entra aqui com tua conta e senha.");
+          onlEl("onlSenha").focus();
+          return;
+        }
+        if (r.dados.sincronizacao && r.dados.sincronizacao.aviso)
+          window.__onlSyncAviso = r.dados.sincronizacao.aviso;
+        onlSession = r.dados.session;
+        onlUsername = r.dados.username || passe.username;
+        onlToken = onlUsername.toLowerCase();
+        try{ localStorage.setItem(ONL_SESSAO_KEY,
+          JSON.stringify({ session:onlSession, username:onlUsername })); }catch(e){}
+        onlErroConta("");
+        onlDepoisDoLogin();
+        setTimeout(function(){
+          onlToast("Entrou como " + onlUsername +
+            ", recruta — login veio junto, sem digitar senha.", "#7be495");
+        }, 900);
+      })
+      .catch(function(){
+        onlEl("onlContaBtn").disabled = false;
+        onlModoContaUI("entrar");
+        onlErroConta(onlServidor.modo === "local"
+          ? "Sem resposta do servidor local pra confirmar teu login, " +
+            "recruta. " + ONL_AJUDA_LOCAL
+          : "Sem resposta da base pra confirmar teu login, recruta. " +
+            "Confere a conexão e entra com tua conta e senha.");
+        onlEl("onlSenha").focus();
+      });
+    return;
+  }
   var salva = null;
   try{ salva = JSON.parse(localStorage.getItem(ONL_SESSAO_KEY) || "null"); }
   catch(e){}

@@ -7,6 +7,93 @@ mudança, não só o que foi feito.
 
 ---
 
+## 2026-12-20 (parte 8) — troca de servidor avisa antes de mudar de página
+
+Ordem do Caio logo depois da parte 7: "avisa ao usuario q vai mudar
+de pagina, n pega ele de surpresa, fala algo legal lá tipo indo pra
+outro mundo ou indo pra mesma rede que seus amigos".
+
+**Tela de transição.** Todo caminho de troca — modal do lobby,
+convite proativo e botão de procurar — passa por
+`onlNavegarComLogin`, então a transição mora ali e cobre todos de
+uma vez. Ao tocar, aparece tela cheia no tom do jogo por ~1,5 s
+(tempo de ler, sem travar): global → local mostra **"Indo pra mesma
+rede que seus amigos…"**; local → global, **"Voltando pro mundo lá
+fora…"** — os dois com o recado de que a troca é já logado e o
+progresso vai junto. Só então navega. O passe de login é pedido em
+paralelo com a tela, então a espera não soma com a rede; se o passe
+falhar, a tela some e o aviso de sempre aparece (segundo toque vai
+mesmo assim, com transição também). Clique repetido durante a troca
+é ignorado. Animação leve (pontos pulando, entrada suave) e
+desligada pra quem pede menos movimento no aparelho
+(`prefers-reduced-motion`). O recarregar da volta ao oficial também
+avisa antes.
+
+Provado em E2E Chromium com dois servidores: a transição aparece com
+o texto certo antes da troca nos dois sentidos, a navegação só
+acontece depois dela e o jogador cai logado do outro lado.
+Cache-bust `online.js?v=20261220m`.
+
+---
+
+## 2026-12-20 (parte 7) — login viaja junto, modal no lobby, convite e QR
+
+Três ordens do Caio na mesma leva, todas pensando no jogador:
+
+**Login viaja junto.** Trocar de servidor já entra logado, sem
+digitar senha de novo, nos dois sentidos. O passe é de uso único,
+vive 2 minutos e viaja no fragmento da URL (`#entrar=...`), que não
+vai pra servidor nem pra log; o cliente apaga ele da barra de
+endereço assim que lê. Quem guarda os passes é o global: no sentido
+global → local, o servidor local resgata o passe server-to-server
+(conta nasce importada e ligada, igual login com senha); no sentido
+local → global, o local registra o passe no global usando o token
+de sync da conta, porque o global não alcança a casa do amigo.
+Conta local antiga sem ligação com o mesmo nome não é tomada à
+força — entra uma vez com a senha, liga, e daí em diante o passe
+funciona; a recusa não queima o passe. Passe reusado/vencido e
+global fora do ar viram recado em português simples, com o login
+manual sempre disponível. Conta que nasceu pelo passe aceita depois
+a senha do global no login manual (confere lá e atualiza o hash).
+
+**Modal no lobby.** Botão visível no HUD do lobby ("Servidor do jogo
+· trocar" / "Servidor local · trocar"), sem enterrar em pause/config.
+Abre modal claro: servidor atual, ir pro global, procurar servidor
+nesta rede, servidores encontrados, entrar já logado. Alvos grandes,
+nada cortado em 915×412/740×360 (modal `position:fixed` com teto em
+`100dvh` — o palco do jogo é escalado e deslocava o absoluto).
+
+**Convite proativo.** O jogo detecta e pergunta, sem o jogador
+procurar: quem está num servidor local ouve os vizinhos da rede e
+recebe "Achei outro servidor nesta rede… Quer se juntar aos amigos
+na mesma Wi-Fi?" com ENTRAR JÁ LOGADO / AGORA NÃO. Limite honesto:
+a página oficial (https) não pode sondar a rede de casa, então lá o
+convite é pro servidor local da última vez, conhecido neste
+aparelho. Dispensou, não pergunta de novo na sessão; no máximo 1
+convite por servidor encontrado.
+
+**Android e o QR.** Evidência do Caio: `masmorras.local:8090` abriu
+no PC e no celular Android deu `DNS_PROBE_FINISHED_NXDOMAIN` —
+Android/Chrome não resolve nome `.local`. Ajuste: no Android o
+`.local` sai do caminho principal (nem botão é oferecido) e a tela
+explica em português simples que o caminho de um toque é apontar a
+câmera pro **QR code** da tela de quem hospeda. A tela do host
+(login, pause e modal) mostra o QR do endereço com IP da rede —
+encoder QR próprio no cliente, sem dependência nova — mais copiar e
+compartilhar o endereço. O QR leva só o endereço, nunca login de
+ninguém: quem escaneia entra com a própria conta.
+
+Provado: `test/login-viajante.js` no `npm test` (dois servidores:
+entrar no local sem senha, reuso 401, volta pro global já logado,
+conta sem ligação recusada sem queimar o passe) e E2E Chromium com
+dois servidores — troca pelo modal entrando logado no local, passe
+apagado da URL, QR decodificado de verdade (jsQR) pro endereço
+local, Android sem botão `.local`, convite aparecendo e não
+repetindo, modal sem corte no mobile. Cache-bust
+`online.js?v=20261220l`.
+
+---
+
 ## 2026-12-20 (parte 6) — progresso sincroniza sozinho global <-> local
 
 Ordem do Caio, mesma leva da descoberta: sincronização natural, o
