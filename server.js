@@ -702,7 +702,8 @@ async function tratarApi(req, res, url) {
       if (!s) return enviarJson(res, 401, { ok: false,
         erro: 'Entra na tua conta pra procurar servidor nesta rede, recruta.' });
       return enviarJson(res, 200, { ok: true,
-        servidores: presencasRedeAtivas(ipDoPedido(req)) });
+        servidores: presencasRedeAtivas(ipDoPedido(req)),
+        salas: salasRedeAtivas(ipDoPedido(req)) });
     }
     if (rota === '/api/ticket/emitir' && req.method === 'POST') {
       const s = sessaoValida(tokenBearer(req));
@@ -1364,6 +1365,7 @@ const server = http.createServer((req, res) => {
   if (url.pathname === '/saude') {
     return enviarJson(res, 200, { ok: true, servico: 'rpg-masmorras-online',
       jogadores: jogadores.size, times: times.size, instancias: instancias.size,
+      redes: typeof salasRede !== 'undefined' ? salasRede.size : 0,
       duelos: duelos.size,
       uptime: Math.round(process.uptime()) });
   }
@@ -1416,6 +1418,17 @@ const instancias = new Map();  // instanciaId -> { id, destino, seed, hostToken,
 const convites = new Map();    // alvoToken -> { de, deNome, expiraEm }
 const conviteCooldown = new Map(); // "de>alvo" -> timestamp até quando não pode convidar de novo
 const duelos = new Map();      // dueloId -> { id, a, b, criadoEm } (arena 1x1)
+/* Servidor desta rede criado no navegador (Caio, 2026-12-20): chegou
+ * numa casa sem servidor instalado, um toque cria a sala daquela rede.
+ * O global só APRESENTA: registra quem é o anfitrião, quem entrou e
+ * entrega a sinalização WebRTC carimbada — presença de luta, snapshot,
+ * dano e ação andam DIRETO entre os aparelhos na Wi-Fi (data channel),
+ * com este relay como reserva quando a rede bloqueia ligação direta
+ * (isolamento de clientes). Conta/progresso seguem no global, então
+ * entrar/sair da sala não muda de página nem pede senha. Rede local é
+ * OPCIONAL: quem não entra segue no lobby global, sem ver a sala. */
+const salasRede = new Map();   // redeId -> { id, hostToken, hostNome, ipPublico, membros:Set<token>, criadoEm }
+const REDE_MAX_JOGADORES = 12; // malha P2P no celular do anfitrião tem teto são
 const convitesDuelo = new Map();   // alvoToken -> { de, deNome, expiraEm }
 const dueloCooldown = new Map();   // "de>alvo" -> timestamp (anti-spam do duelo)
 let seqGlobal = 0;
@@ -1449,7 +1462,7 @@ function presencaPublica(j) {
   const inst = j.instanciaId ? instancias.get(j.instanciaId) : null;
   const p = { token: j.token, nome: j.nome, x: j.x, y: j.y, sala: salaDoJogador(j),
     ambiente: j.ambiente, nivel: j.nivel, skin: j.skin, timeId: j.timeId,
-    instanciaId: j.instanciaId, dueloId: j.dueloId || null,
+    instanciaId: j.instanciaId, dueloId: j.dueloId || null, redeId: j.redeId || null,
     host: !!inst && inst.hostToken === j.token, morto: j.morto };
   if (j.direcao !== null) p.direcao = j.direcao;
   if (j.anim) p.anim = j.anim;
@@ -1490,7 +1503,8 @@ function visiveisPara(j) {
     }
   } else {
     for (const outro of jogadores.values())
-      if (outro !== j && !outro.instanciaId && !outro.dueloId) lista.push(outro);
+      if (outro !== j && !outro.instanciaId && !outro.dueloId &&
+          (outro.redeId || null) === (j.redeId || null)) lista.push(outro);
   }
   return lista;
 }
@@ -1546,6 +1560,8 @@ function sairDoTime(j, motivo) {
 function convidar(de, alvoToken) {
   const alvo = jogadores.get(String(alvoToken || '').toLowerCase());
   if (!alvo || alvo === de) return aviso(de, 'Esse recruta não está online, ou é você mesmo.');
+  if ((de.redeId || null) !== (alvo.redeId || null))
+    return aviso(de, `${alvo.nome} tá em outro servidor, recruta. Time só com quem tá no mesmo lobby que você.`);
   if (de.instanciaId || alvo.instanciaId || de.dueloId || alvo.dueloId)
     return aviso(de, 'Convite de time é no lobby, recruta. Chega lá e clica no personagem dele.');
   if (de.timeId && de.timeId === alvo.timeId)
@@ -1647,6 +1663,8 @@ function cancelarConvitesDueloDe(j, motivoTexto) {
 function convidarDuelo(de, alvoToken) {
   const alvo = jogadores.get(String(alvoToken || '').toLowerCase());
   if (!alvo || alvo === de) return aviso(de, 'Esse recruta não está online, ou é você mesmo.');
+  if ((de.redeId || null) !== (alvo.redeId || null))
+    return aviso(de, `${alvo.nome} tá em outro servidor, recruta. Duelo só com quem tá no mesmo lobby que você.`);
   if (de.instanciaId || alvo.instanciaId || de.dueloId || alvo.dueloId)
     return aviso(de, 'Duelo se chama no lobby, recruta, com os dois fora de masmorra e de outra arena.');
   const chaveCd = de.token + '>' + alvo.token;
@@ -1936,6 +1954,100 @@ function tratarVoz(j, msg) {
     sinal: textoCurto(msg.sinal, 'sinal'), dados: msg.dados || {} });
 }
 
+/* ------------------------------------------------- servidor desta rede
+ * Sala criada no navegador do anfitrião. O servidor global guarda só
+ * a lista de quem está nela (presença escopada: sala não vê o lobby
+ * global e vice-versa) e carimba a sinalização WebRTC entre membros.
+ * Anfitrião sai/cai: a sala fecha e todo mundo volta pro mundo lá
+ * fora na hora, progresso intacto (ele sempre esteve na conta). */
+function salasRedeAtivas(ipPublico) {
+  const lista = [];
+  for (const sala of salasRede.values()) {
+    if (sala.ipPublico !== ipPublico) continue;
+    lista.push({ id: sala.id, anfitriao: sala.hostNome,
+      anfitriaoToken: sala.hostToken, jogadores: sala.membros.size });
+  }
+  return lista;
+}
+function estadoRedePara(j) {
+  const sala = j.redeId ? salasRede.get(j.redeId) : null;
+  if (!sala) return null;
+  return { id: sala.id, anfitriaoToken: sala.hostToken,
+    anfitriaoNome: sala.hostNome, voceAnfitriao: sala.hostToken === j.token,
+    membros: [...sala.membros].map(t => jogadores.get(t)).filter(Boolean)
+      .map(m => ({ token: m.token, nome: m.nome })) };
+}
+function avisarSalaRede(sala) {
+  for (const t of sala.membros) {
+    const m = jogadores.get(t);
+    if (m) enviar(m, { type: 'redeEstado', rede: estadoRedePara(m) });
+  }
+}
+function fecharSalaRede(sala, motivo) {
+  salasRede.delete(sala.id);
+  for (const t of sala.membros) {
+    const m = jogadores.get(t);
+    if (!m) continue;
+    m.redeId = null; marcarMudanca(m);
+    if (t !== sala.hostToken)
+      enviar(m, { type: 'redeFim', motivo, anfitriaoNome: sala.hostNome });
+    enviar(m, { type: 'redeEstado', rede: null });
+  }
+  sala.membros.clear();
+}
+function sairDaRede(j, motivo) {
+  const sala = j.redeId ? salasRede.get(j.redeId) : null;
+  j.redeId = null;
+  if (!sala) return false;
+  if (sala.hostToken === j.token) {
+    fecharSalaRede(sala, motivo === 'desconectou' ? 'anfitriaoCaiu' : 'anfitriaoSaiu');
+    return true;
+  }
+  sala.membros.delete(j.token);
+  marcarMudanca(j);
+  enviar(j, { type: 'redeEstado', rede: null });
+  avisarSalaRede(sala);
+  return true;
+}
+function criarSalaRede(j) {
+  if (j.redeId) return aviso(j, 'Você já tá num servidor desta rede, recruta.');
+  if (j.instanciaId || j.dueloId)
+    return aviso(j, 'Criar servidor desta rede é no lobby, recruta. Volta pra base primeiro.');
+  const sala = { id: novoId('rede'), hostToken: j.token, hostNome: j.nome,
+    ipPublico: j.ipPublico || 'desconhecido', membros: new Set([j.token]),
+    criadoEm: Date.now() };
+  salasRede.set(sala.id, sala);
+  j.redeId = sala.id; marcarMudanca(j);
+  avisarSalaRede(sala);
+  aviso(j, 'Servidor desta rede criado, recruta. Quem abrir o jogo nesta Wi-Fi recebe o convite e entra já logado — quem preferir fica no mundo lá fora.');
+}
+function entrarSalaRede(j, id) {
+  const sala = salasRede.get(String(id || ''));
+  if (!sala)
+    return aviso(j, 'Esse servidor desta rede já fechou, recruta. Você segue no mundo lá fora.');
+  if (j.redeId === sala.id) return aviso(j, 'Você já tá nesse servidor, recruta.');
+  if (j.instanciaId || j.dueloId)
+    return aviso(j, 'Entrar no servidor desta rede é no lobby, recruta. Volta pra base primeiro.');
+  if ((j.ipPublico || 'desconhecido') !== sala.ipPublico)
+    return aviso(j, 'Esse servidor é de outra rede, recruta. Só entra quem tá na mesma Wi-Fi do anfitrião.');
+  if (sala.membros.size >= REDE_MAX_JOGADORES)
+    return aviso(j, `O servidor desta rede tá cheio (${REDE_MAX_JOGADORES} recrutas).`);
+  if (j.redeId) sairDaRede(j, 'trocou');
+  sala.membros.add(j.token);
+  j.redeId = sala.id; marcarMudanca(j);
+  avisarSalaRede(sala);
+  aviso(j, `Você entrou no servidor de ${sala.hostNome} nesta rede, recruta — já logado, progresso junto.`);
+}
+function tratarRedeSinal(j, msg) {
+  const alvo = jogadores.get(textoCurto(msg.para, ''));
+  if (!j.redeId || !alvo || alvo === j || alvo.redeId !== j.redeId)
+    return erro(j, 'rede_sem_canal',
+      'A ligação direta é só entre quem tá no mesmo servidor desta rede, recruta.');
+  if (!dadosValidos(j, msg, RELAY_MAX_BYTES)) return;
+  enviar(alvo, { type: 'redeSinal', de: j.token, nome: j.nome,
+    sinal: textoCurto(msg.sinal, 'sinal'), dados: msg.dados || {} });
+}
+
 function tratarRelay(j, msg) {
   if (j.dueloId) return tratarRelayDuelo(j, msg);
   const inst = instanciaDoJogador(j);
@@ -1955,6 +2067,7 @@ function tratarRelay(j, msg) {
         acao: textoCurto(msg.acao, 'acao'), dados };
       for (const outro of jogadores.values())
         if (outro !== j && !outro.instanciaId && !outro.dueloId &&
+            (outro.redeId || null) === (j.redeId || null) &&
             outro.ambiente === 'lobby') enviar(outro, saida);
       return;
     }
@@ -2108,6 +2221,7 @@ function desconectar(j, motivo) {
     const alvo = jogadores.get(alvoToken);
     if (alvo) { enviar(alvo, { type: 'conviteFim', motivo: 'cancelado' }); aviso(alvo, `${j.nome} desconectou e o convite caiu.`); }
   }
+  sairDaRede(j, 'desconectou');
   sairDaInstancia(j, 'desconectou');
   sairDoTime(j, `${j.nome} desconectou e saiu do time.`);
 }
@@ -2148,7 +2262,8 @@ wss.on('connection', (ws, req) => {
     }
     jogador = { token: s.key, nome: s.username, ws, x: 480, y: 430, vx: null, vy: null,
       ambiente: 'lobby', nivel: 1, skin: 'padrao', direcao: null, anim: 'parado',
-      morto: false, timeId: null, instanciaId: null, dueloId: null, servos: [], versao: 0, retrato: '',
+      morto: false, timeId: null, instanciaId: null, dueloId: null, redeId: null,
+      ipPublico: ipDoPedido(req), servos: [], versao: 0, retrato: '',
       enviadas: new Map() };
     jogadores.set(jogador.token, jogador);
     if (presencaInicial && typeof presencaInicial === 'object') aplicarPresenca(jogador, presencaInicial);
@@ -2157,7 +2272,7 @@ wss.on('connection', (ws, req) => {
     enviar(jogador, { type: 'bemVindo', protocolo: PROTOCOLO_VERSAO, token: jogador.token,
       nome: jogador.nome, voce: presencaPublica(jogador),
       jogadores: visiveisPara(jogador).map(presencaPublica),
-      time: null, instancia: null, servidorEm: Date.now() });
+      time: null, instancia: null, rede: null, servidorEm: Date.now() });
     for (const o of visiveisPara(jogador)) jogador.enviadas.set(o.token, o.versao);
   }
 
@@ -2214,6 +2329,17 @@ wss.on('connection', (ws, req) => {
         return aviso(jogador, 'Você saiu do time. Solo de novo, recruta.');
       }
       case 'voz': return tratarVoz(jogador, msg);
+      case 'redeCriar': return criarSalaRede(jogador);
+      case 'redeEntrar': return entrarSalaRede(jogador, msg.id);
+      case 'redeSair': {
+        if (!jogador.redeId) return aviso(jogador, 'Você já tá no mundo lá fora, recruta.');
+        const eraAnfitriao = salasRede.get(jogador.redeId)?.hostToken === jogador.token;
+        sairDaRede(jogador, 'saiu');
+        return aviso(jogador, eraAnfitriao
+          ? 'Servidor desta rede fechado, recruta. Todo mundo voltou pro mundo lá fora, progresso salvo.'
+          : 'Você voltou pro mundo lá fora, recruta. Progresso salvo.');
+      }
+      case 'redeSinal': return tratarRedeSinal(jogador, msg);
       case 'portal': return usarPortal(jogador, String(msg.destino || ''));
       case 'sairInstancia': {
         const inst = sairDaInstancia(jogador, 'saiu');
@@ -2273,4 +2399,4 @@ if (require.main === module) {
     });
   }
 }
-module.exports = { server, wss, db, DB_FILE, LEGACY_JSON, jogadores, times, instancias, duelos, enderecosRedeLocal, ehIpPrivadoOuLocal, nomeLocal, vizinhosAtivos, mdnsResposta, mdnsLerNome, presencasRedeAtivas, ehIpRedeCasa };
+module.exports = { server, wss, db, DB_FILE, LEGACY_JSON, jogadores, times, instancias, duelos, salasRede, salasRedeAtivas, enderecosRedeLocal, ehIpPrivadoOuLocal, nomeLocal, vizinhosAtivos, mdnsResposta, mdnsLerNome, presencasRedeAtivas, ehIpRedeCasa };

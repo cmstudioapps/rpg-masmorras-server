@@ -11,10 +11,12 @@ const cliente = fs.readFileSync(
 
 assert(!/Você já jogou num servidor local/.test(cliente),
   'sem convite pro servidor velho de outra rede');
-assert(/Não achei[\s\S]{0,40}servidor nesta rede agora/.test(cliente),
-  'modal diz em português simples que não há servidor nesta rede');
-assert(/btnVelho\.hidden = true/.test(cliente),
-  'botão do endereço velho some quando não há servidor nesta rede');
+assert(/Não achei servidor nesta/.test(cliente) &&
+       /CRIAR SERVIDOR NESTA REDE/.test(cliente),
+  'sem servidor nesta rede: modal oferece criar um aqui num toque');
+assert(!/ABRIR O SERVIDOR LOCAL/.test(cliente) &&
+       !/onlServidorAbrirSalvo/.test(cliente),
+  'botão do endereço velho não existe mais no caminho principal');
 assert(!/DA ÚLTIMA VEZ \(/.test(cliente),
   'botão principal não mostra endereço técnico pro jogador');
 assert(/Perdi o servidor desta rede/.test(cliente) &&

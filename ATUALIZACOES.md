@@ -7,6 +7,71 @@ mudança, não só o que foi feito.
 
 ---
 
+## 2026-12-20 (parte 15) — servidor desta rede criado no navegador
+
+Ordem do Caio, depois de chegar numa outra casa: "se eu mudei pra
+outra casa, jogar pela rede deles ué" — e o lembrete que fecha o
+desenho: **"rede local é sempre opcional, os amigos ainda usam
+global se quiser"**. O PC dele segue como servidor global. Numa casa
+nova não há servidor instalado, e o modal só mostrava o botão inútil
+do endereço velho da casa dele.
+
+**O que o navegador permite, com evidência:** página nenhuma abre
+porta nem escuta a rede — não existe servidor de verdade dentro do
+navegador, e a página https oficial continua sem poder sondar a
+Wi-Fi (parte 9). O caminho é o mesmo da call de voz: **WebRTC**. O
+global só apresenta quem tá na mesma rede (mesma saída pública,
+descoberta da parte 9) e carimba a sinalização; a partida anda
+**direto entre os aparelhos na Wi-Fi** por data channel — presença,
+snapshot, dano e ação com ping de rede local. Conta, progresso,
+time, portal e fim de duelo seguem no global (controle raro; não é
+ele que dá o ping da luta), então entrar/sair **não muda de página,
+não pede senha** e o progresso já está salvo na conta o tempo todo.
+
+**Como ficou pro jogador:**
+
+- Modal de servidor, em qualquer rede: **CRIAR SERVIDOR NESTA REDE**
+  num toque, sem instalar nada, sem IP, sem código de sala. O botão
+  do endereço velho sumiu do caminho principal (endereço manual
+  continua no "avançado").
+- Amigo na mesma Wi-Fi recebe o **convite automático** nomeando o
+  anfitrião ("fulano criou um servidor nesta Wi-Fi… se preferir,
+  fica no mundo lá fora — é opcional"), entra já logado num toque;
+  dispensou, não repete na sessão. Quem fica no global não vê a
+  sala nem é puxado: presença, time, duelo e magia de lobby são
+  escopados à sala.
+- Ping da tela passa a medir a **ligação direta** com o anfitrião.
+- Anfitrião sai/fecha/cai: a sala fecha e os convidados voltam pro
+  mundo lá fora na hora, aviso em português simples, progresso
+  intacto. Convidado sai quando quiser pelo modal.
+- Sem ligação direta (Wi-Fi com isolamento de clientes, navegador
+  sem WebRTC): o relay do global cobre a luta e o jogo **avisa** que
+  o ping não vai cair, em vez de fingir. Mensagem que chega pelos
+  dois caminhos vale uma vez só (`dados._mid`).
+
+**Limites honestos:** anfitrião precisa deixar a aba aberta (e gasta
+um pouco mais de bateria — o modal diz isso); teto de 12 na sala
+(malha P2P em celular tem limite são); mesma saída pública
+compartilhada (CGNAT/escola) pode mostrar o convite pra estranho da
+mesma saída, igual à descoberta da parte 9 — ele só joga junto se
+entrar, e o anfitrião fecha a sala quando quiser; só STUN, sem TURN.
+
+**Testes:** novo `test/rede-navegador.js` na cadeia (criar, achar
+pela descoberta, outra rede não vê, escopo de presença/time/magia,
+sinalização só entre membros carimbada, convidado sai e volta,
+anfitrião cai e convidado é resgatado enxergando o global de novo).
+E2E dois aparelhos simulados (`e2e-rede-navegador.js`, screenshots
+em `shots-rede-navegador/`): modal sem botão velho, criar num toque,
+convite automático, entrar já logado, sinalização WebRTC completa,
+anfitrião some e convidado volta logado. **Ressalva medida:** nesta
+VM o UDP é bloqueado até no loopback (provado com socket UDP cru),
+então o data channel não fecha aqui — o E2E provou sinalização +
+reserva avisada; o canal direto com ping baixo só a Wi-Fi real do
+Caio confirma, igual à call de voz. Cache-bust
+`online.js?v=20261220t`.
+
+---
+
 ## 2026-12-20 (parte 14) — o jogo se adapta à rede onde o jogador está
 
 Ordem do Caio depois de sair da Wi-Fi de casa pra outra rede e o

@@ -100,7 +100,7 @@ instância. Desconectar também sai de time e instância.
 { "type": "bemVindo", "protocolo": 1, "token": "caio", "nome": "Caio",
   "voce": { ...presença própria... },
   "jogadores": [ ...presenças de quem está visível no lobby... ],
-  "time": null, "instancia": null, "servidorEm": 1730000000000 }
+  "time": null, "instancia": null, "rede": null, "servidorEm": 1730000000000 }
 ```
 
 ### Presença
@@ -133,8 +133,8 @@ envio pra você, e quem saiu do seu campo de visão:
   "removidos": [ "enzo" ] }
 ```
 
-Quem enxerga quem: no lobby, todos que estão no lobby; numa instância, só
-os membros dela. `jogadores` nunca inclui você mesmo. Cliente: mantém um
+Quem enxerga quem: no lobby, todos que estão no mesmo lobby (global ou
+sala desta rede — ver abaixo); numa instância, só os membros dela. `jogadores` nunca inclui você mesmo. Cliente: mantém um
 mapa por `token`, atualiza com `jogadores`, apaga os `removidos`, interpola
 posição entre atualizações.
 
@@ -298,7 +298,7 @@ sincronizada) e os servos invocados como `acao` com `acao:"servos"`
 pelo servidor e idempotente: `morte` declarada, `sairDuelo`
 (desistiu), desconexão, ou teto de segurança de 30min
 (`RPG_DUELO_MAX_MS`, motivo `tempo`). Erros do duelo: `em_duelo`,
-`contagem`, `sem_duelo`.
+`contagem`, `sem_duelo`, `voz_sem_canal`, `rede_sem_canal`.
 
 ### Call de voz (`voz`)
 
@@ -323,6 +323,58 @@ O cliente abre a call sozinho ao entrar em time/duelo e fecha ao sair;
 quem oferece é o token menor (senão os dois oferecem e a negociação se
 atropela). Só STUN, sem TURN — rede que bloqueia P2P não conecta e o
 cliente avisa.
+
+
+### Servidor desta rede criado no navegador (`rede*`)
+
+Chegou numa casa sem servidor instalado: um toque cria a **sala desta
+rede** no navegador do anfitrião. Rede local é **opcional** — quem não
+entra segue no lobby global e não enxerga a sala (nem é enxergado por
+ela). O global só apresenta: guarda a lista de membros, escopa
+presença/time/duelo/magia-de-lobby à sala e carimba a sinalização
+WebRTC. Conta, progresso, time, portal e fim de duelo seguem no
+global; presença de luta, snapshot, dano e ação andam **direto entre
+os aparelhos** por data channel, com o relay do servidor como reserva
+quando a rede bloqueia ligação direta (isolamento de clientes).
+
+Descoberta: `GET /api/rede/procurar` (logado) devolve também
+`salas: [{ id, anfitriao, anfitriaoToken, jogadores }]` — só salas
+criadas da mesma saída pública (mesma Wi-Fi) de quem pergunta.
+
+| Cliente → servidor | Efeito |
+|---|---|
+| `{ "type": "redeCriar" }` | cria a sala (só no lobby, fora de instância/duelo); você é o anfitrião |
+| `{ "type": "redeEntrar", "id": "<redeId>" }` | entra na sala (mesma saída pública do anfitrião, teto 12) |
+| `{ "type": "redeSair" }` | convidado volta ao global; anfitrião fecha a sala pra todos |
+| `{ "type": "redeSinal", "para": "<token>", "sinal": "oferta\|resposta\|ice\|chama", "dados": { ... } }` | sinalização WebRTC, só entre membros da mesma sala |
+
+Servidor → cliente:
+
+```json
+{ "type": "redeEstado",
+  "rede": { "id": "rede_ab12cd", "anfitriaoToken": "caio",
+            "anfitriaoNome": "Caio", "voceAnfitriao": false,
+            "membros": [ { "token": "caio", "nome": "Caio" } ] } }
+{ "type": "redeEstado", "rede": null }
+{ "type": "redeFim", "motivo": "anfitriaoSaiu|anfitriaoCaiu",
+  "anfitriaoNome": "Caio" }
+{ "type": "redeSinal", "de": "<token>", "nome": "Fulano",
+  "sinal": "oferta", "dados": { "sdp": "..." } }
+```
+
+Anfitrião desconecta: a sala fecha, convidados recebem `redeFim` +
+`redeEstado` nulo e voltam ao lobby global — progresso sempre esteve
+na conta, nada se perde. Sinalização fora da sala:
+`{ "type": "erro", "codigo": "rede_sem_canal" }`.
+
+Data channel (cliente ↔ cliente, sem servidor): malha entre membros,
+token menor oferece. Canal `rapido` (sem ordem/retransmissão):
+`presencaRede` (mesmo retrato da presença pública), `snapshot`,
+`redePing`/`redePong`. Canal `seguro` (ordenado): `dano`, `acao`,
+`evento`, `drop`, `inimigoMorto` — mesmo formato do relay, com
+`de`/`nome`/`instanciaId`/`dueloId` do emissor e `dados._mid` único:
+se a reserva pelo servidor entregar a mesma mensagem, o `_mid`
+impede valer duas vezes. Só STUN, sem TURN (igual à call).
 
 ### Outros
 
