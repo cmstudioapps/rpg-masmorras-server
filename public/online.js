@@ -528,15 +528,22 @@ function onlBuscarReiDemonio(){
 window.__onlJogadoresNaLuta = function(){
   var lista = [{ token:"local", nome:player ? player.name : "Recruta",
                  nivel:player ? (player.level || 1) : 1,
-                 vidaMax:player ? Math.round(player.maxHp || 120) : 120 }];
+                 vidaMax:player ? Math.round(player.maxHp || 120) : 120,
+                 dano:(player && typeof weapon === "function")
+                   ? Math.round(weapon().dmg * (player.dmgMult || 1)) : 20,
+                 velocidade:player ? Math.round(player.speed || 242) : 242 }];
   if (onlInstancia)
     Object.keys(onlRemotos).forEach(function(token){
       var r = onlRemotos[token];
       if (r.instanciaId === onlInstancia.id && !r.morto)
+        /* arma e velocidade do remoto não viajam no protocolo: estimado
+         * pelo nível, mesma lógica aproximada que já existia pra vida */
         lista.push({ token:token, nome:r.nome || "Recruta",
                      nivel:r.nivel || 1,
                      vidaMax:r.vidaMax ||
-                       Math.round(120 + 8 * Math.max(0, (r.nivel || 1) - 1)) });
+                       Math.round(120 + 8 * Math.max(0, (r.nivel || 1) - 1)),
+                     dano:Math.round(20 + 3 * Math.max(0, (r.nivel || 1) - 1)),
+                     velocidade:242 });
     });
   return lista;
 };
@@ -1280,9 +1287,23 @@ function onlVozNome(token){
   var m = (onlTime && onlTime.membros || []).filter(function(x){ return x.token === token; })[0];
   return (m && m.nome) || "recruta";
 }
+/* Contexto inseguro mata a call e NÃO é culpa de permissão (Caio,
+ * 2026-12-20: "não estamos nos ouvindo"). O navegador só entrega
+ * microfone e WebRTC em https:// ou localhost — no servidor desta rede,
+ * que é http://192.168.x.x, `navigator.mediaDevices` nem existe. Antes
+ * isso caía no mesmo "Sem microfone" de permissão negada e mandava o
+ * jogador liberar nas configurações, coisa que não resolve nunca. */
+function onlVozContextoInseguro(){
+  if (window.isSecureContext) return false;
+  var h = location.hostname;
+  return !(h === "localhost" || h === "127.0.0.1" || h === "::1");
+}
 /* microfone: pedido uma vez. Negado não derruba a call — continua ouvindo */
 function onlVozPedirMic(){
   if (onlVozMic || onlVozPediuMic) return Promise.resolve(onlVozMic);
+  if (onlVozContextoInseguro()){
+    onlVozEstado = "inseguro"; return Promise.resolve(null);
+  }
   if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia){
     onlVozEstado = "sem_mic"; return Promise.resolve(null);
   }
@@ -1387,19 +1408,37 @@ function onlVozCriarPar(token){
     par.analisador = onlVozMedidor(stream);
     if (par.analisador) par.buf = new Uint8Array(par.analisador.fftSize);
   };
+  /* "a rede bloqueia" costumava avisar só em connectionState "failed" —
+   * mas sem TURN, boa parte das redes fechadas (CGNAT de operadora, 4G)
+   * nunca chega a "failed": o ICE fica preso em "checking"/"new" pra
+   * sempre, call muda e sem nenhum aviso. Pro jogador isso é
+   * indistinguível de bug do jogo. Timeout de 14s trata "nunca conectou"
+   * igual a "falhou" — mesmo aviso, mesma retentativa (Caio, 2026-12-20:
+   * "ainda não estamos nos ouvindo", sem erro nenhum na tela). */
+  function vozFalhou(){
+    if (par.pronto) return; /* já conectou antes de cair: outro caminho cuida */
+    if (!onlVozAvisouFalha){
+      onlVozAvisouFalha = true;
+      onlToast("Não consegui abrir a call com " + par.nome +
+               " — a rede de um dos dois bloqueia voz direta. O jogo " +
+               "continua normal.", "#ffb03a");
+    }
+    onlVozFecharPar(token);
+    onlVozRetryEm[token] = onlAgora() + 5000; /* recria em 5 s */
+    onlVozAtualizarChip();
+  }
+  par.timeoutConexao = setTimeout(function(){
+    if (onlVozPares[token] === par && !par.pronto &&
+        pc.connectionState !== "connected") vozFalhou();
+  }, 14000);
   pc.onconnectionstatechange = function(){
-    if (pc.connectionState === "connected"){ par.pronto = true; onlVozAtualizarChip(); }
-    else if (pc.connectionState === "failed"){
-      /* sem TURN, rede fechada não fecha conexão: diz isso em português */
-      if (!onlVozAvisouFalha){
-        onlVozAvisouFalha = true;
-        onlToast("Não consegui abrir a call com " + par.nome +
-                 " — a rede de um dos dois bloqueia voz direta. O jogo " +
-                 "continua normal.", "#ffb03a");
-      }
-      onlVozFecharPar(token);
-      onlVozRetryEm[token] = onlAgora() + 5000; /* recria em 5 s */
+    if (pc.connectionState === "connected"){
+      par.pronto = true;
+      clearTimeout(par.timeoutConexao);
       onlVozAtualizarChip();
+    } else if (pc.connectionState === "failed"){
+      clearTimeout(par.timeoutConexao);
+      vozFalhou();
     }
   };
   /* token menor oferece: evita os dois oferecerem juntos */
@@ -1416,6 +1455,7 @@ function onlVozCriarPar(token){
 function onlVozFecharPar(token){
   var par = onlVozPares[token];
   if (!par) return;
+  clearTimeout(par.timeoutConexao);
   try{ par.pc.close(); }catch(e){}
   if (par.audio){
     try{ par.audio.srcObject = null; }catch(e){}
@@ -1440,9 +1480,23 @@ function onlVozDesligar(){
 function onlVozSincronizar(){
   var alvos = onlVozAlvos();
   if (!alvos.length){ if (onlVozEstado !== "off") onlVozDesligar(); return; }
+  var euAntesOff = onlVozEstado === "off";
   Object.keys(onlVozPares).forEach(function(t){
     if (alvos.indexOf(t) < 0) onlVozFecharPar(t);
   });
+  /* Endereço sem https (servidor desta rede, IP tipo 192.168.x.x): o
+   * chip sozinho é fácil de não notar no meio do jogo — o jogador forma
+   * o time, espera ouvir o outro e nada acontece, em silêncio. Aqui o
+   * aviso aparece sem precisar passar o mouse no chip (Caio, 2026-12-20:
+   * "ainda não conseguimos nos ouvir"). Uma vez por sessão de call. */
+  if (euAntesOff && onlVozContextoInseguro()){
+    onlVozEstado = "inseguro";
+    onlVozAtualizarChip();
+    onlToast("A call de voz não liga neste endereço (precisa de https), " +
+             "recruta. Pra conversar com o time, entrem pelo endereço " +
+             "oficial do jogo.", "#ffb03a");
+    return;
+  }
   /* A call NÃO espera o microfone: chip e pares nascem já (ouvir o
    * time não depende de permissão). Antes, quem aceitava o convite
    * ficava sem call nenhuma enquanto o prompt do mic não resolvia —
@@ -1559,12 +1613,19 @@ function onlVozAtualizarChip(){
   btn.hidden = false;
   var quantos = Object.keys(onlVozPares).length;
   var classe = "onl-chip onl-voz";
-  if (onlVozEstado === "sem_mic"){
+  if (onlVozEstado === "inseguro"){
+    classe += " semmic";
+    icone.innerHTML = ONL_VOZ_MUDO_SVG;
+    txt.textContent = "Call indisponível";
+    btn.title = "Neste endereço (http) o navegador não libera microfone " +
+      "pra ninguém — não é permissão tua. Pra conversar, o time entra " +
+      "pelo endereço oficial do jogo (https).";
+  } else if (onlVozEstado === "sem_mic"){
     classe += " semmic";
     icone.innerHTML = ONL_VOZ_MUDO_SVG;
     txt.textContent = "Sem microfone";
     btn.title = "Você ouve o time, mas eles não te ouvem. " +
-      "Libera o microfone nas permissões do navegador.";
+      "Toca aqui pra pedir o microfone de novo.";
   } else if (onlVozEstado === "pedindo"){
     icone.innerHTML = ONL_VOZ_MIC_SVG;
     txt.textContent = "Ligando…";
@@ -3880,10 +3941,25 @@ onlEl("onlTimeCab").addEventListener("click", function(){
 });
 if (window.innerWidth < 760) onlEl("onlChipTime").classList.add("fechado");
 onlEl("onlVozBtn").addEventListener("click", function(){
+  if (onlVozEstado === "inseguro"){
+    /* permissão não resolve isto: o endereço é que precisa mudar */
+    onlToast("A call precisa de endereço seguro (https), recruta. " +
+             "Neste servidor da rede o navegador não libera microfone " +
+             "pra ninguém. Pra conversar, o time entra pelo endereço " +
+             "oficial do jogo.", "#ffb03a");
+    return;
+  }
   if (onlVozEstado === "sem_mic"){
-    /* negou antes e mudou de ideia: dá pra tentar de novo sem recarregar */
+    /* BUG (Caio, 2026-12-20: "não estamos nos ouvindo"): isto só mudava
+     * o estado pra "off" e ressincronizava — mas onlVozPediuMic seguia
+     * true, então NENHUM dos dois ramos de onlVozSincronizar chamava
+     * onlVozPedirMic de novo. O chip ia pra "Ligando…" e ficava lá pra
+     * sempre, sem nunca repetir o pedido. Tentar de novo é justamente
+     * limpar a trava do pedido. */
+    onlVozPediuMic = false;
     onlVozEstado = "off";
     onlVozSincronizar();
+    onlVozPedirMic().then(onlVozAtualizarChip);
     return;
   }
   onlVozAlternarMudo();
@@ -4471,9 +4547,10 @@ function onlSerializarInimigo(e, idx){
       alvoNome:String(e.avaliacao.alvoNome || "").slice(0, 24),
       alvoNivel:e.avaliacao.alvoNivel || 0,
       uso:e.avaliacao.uso || 0, criterio:e.avaliacao.criterio || "dano",
-      bonus:e.avaliacao.bonus || 0,
-      escudo:Math.round(e.escudoAvaliar || e.avaliacao.escudo || 0),
-      escudoMax:Math.round(e.escudoAvaliarMax || e.avaliacao.escudoMax || 0) } : null,
+      /* Avaliar lê a ficha e aplica na hora, pra sempre (Caio,
+       * 2026-12-20) — não é mais medir+escudo temporário */
+      ganhoHp:e.avaliacao.ganhoHp || 0, ganhoDmg:e.avaliacao.ganhoDmg || 0,
+      ganhoVel:e.avaliacao.ganhoVel || 0 } : null,
   };
 }
 function onlSerializarServos(){

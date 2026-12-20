@@ -7,6 +7,75 @@ mudança, não só o que foi feito.
 
 ---
 
+## 2026-12-20 (parte 24) — call de voz: dois bugs reais; Avaliar vira ganho permanente
+
+### Call de voz: "ainda não estamos nos ouvindo"
+
+Dois defeitos achados relendo o módulo inteiro, os dois já corrigidos e
+confirmados em produção:
+
+1. **Botão "tentar de novo" morto.** Clicar depois de "Sem microfone"
+   só mudava o estado pra `"off"` e ressincronizava — mas a trava
+   `onlVozPediuMic` continuava `true`, então nenhum dos dois ramos de
+   `onlVozSincronizar` chamava `onlVozPedirMic` de novo. O chip ficava
+   em "Ligando…" pra sempre.
+2. **Sem timeout de conexão.** O código só avisava em
+   `connectionState === "failed"` — mas sem TURN, boa parte das redes
+   fechadas (CGNAT de operadora, 4G) nunca chega a "failed": o ICE
+   fica preso em "checking" pra sempre, call muda, zero aviso na tela.
+   Adicionado timeout de 14s: não conectou nesse prazo, trata como
+   falha (mesmo aviso laranja, mesma retentativa a cada 5s).
+
+Também: contexto inseguro (http puro, fora de `localhost`) agora é
+estado próprio (`"inseguro"`) com toast proativo na hora que a call
+tentaria ligar — antes caía no mesmo "Sem microfone" de permissão
+negada e mandava liberar nas configurações, o que nunca resolvia
+(o problema é o endereço, não a permissão).
+
+Descartada no caminho: uma hipótese de "quem entra primeiro não vê
+quem entra depois" que se mostrou um artefato do MEU próprio teste
+(duas abas da mesma origem share `localStorage`, então as duas
+"contas" brigavam pela mesma sessão salva) — não acontece em
+dispositivos reais separados. Retirada depois de reproduzir e
+entender a causa, registrada aqui pra não reaparecer como suspeita.
+
+### Rei Demônio: Avaliar deixa de medir e vira ganho permanente
+
+Pedido do Caio: o Avaliar não deveria medir 30s de combate pra virar
+dano+escudo temporário — ele devia **ler a ficha do alvo na hora** e
+aplicar como ganho que fica pra sempre, somado ao que o Rei já tem.
+Números fechados depois de perguntas: **30% da vida máxima, 15% do
+dano e 50% da velocidade** do alvo, permanentes (não shield, não
+expira). Mais um gatilho novo: **no primeiro golpe**, se o dano do
+golpe já superar o dano atual do Rei, ele avalia na hora, sem esperar
+o timer de 7s.
+
+O que mudou: `reiIniciarAvaliacao` não mede mais — lê
+`vidaMax/dano/velocidade` do alvo (real pro jogador local via
+`weapon().dmg` e `player.speed`; estimado pelo nível pro time remoto,
+mesmo espírito da estimativa de vida que já existia) e aplica direto
+em `e.maxHp/e.dmg/e.speed`. A aura de 60s (pedido do Caio) é **só
+aviso visual** — nada reverte quando ela apaga. Mantido sem mudança:
+o algoritmo de escolha de alvo (quem mais bateu / 2º uso sempre o mais
+forte do time), o teto de 3 usos por luta, "nunca empilha" e o sistema
+de pressão (vida cruzando 70%/40%, perder 10% em 12s libera outro
+uso).
+
+Verificado no navegador, não só por leitura: boss de teste, jogador
+com machado +5 (138 de dano) acerta o Rei (92 de dano) — dispara na
+hora, ganha exatamente +36 vida / +21 dano / +121 velocidade (30/15/50%
+de 120/138/242). Segundo golpe durante a aura não empilha. Aura
+avançada até o fim: estado zera, mas dmg/maxHp/speed continuam
+elevados. `test/rei-demonio.js` reescrito pra validar o mecanismo novo
+(o antigo validava string literal da implementação anterior, que foi
+removida de propósito). Texto da biblioteca (Diário de Sobrevivência)
+também atualizado — descrevia o mecanismo de medir+escudo que não
+existe mais.
+
+`npm test` inteiro verde.
+
+---
+
 ## 2026-12-20 (parte 23) — Tela de derrota com cinema e espectador em time
 
 Pedido do Caio: morte nas masmorras com peso de cinema, e em time,
