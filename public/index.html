@@ -110,6 +110,8 @@
   .bossbar .bname{font-family:"Luckiest Guy","Spectral",serif;font-weight:800;letter-spacing:.16em;color:#ffd9a0;text-shadow:0 2px 8px #000;font-size:clamp(13px,2.4vw,18px);margin-bottom:5px}
   .bossbar .track{height:15px;border:2px solid #c9a24d;border-radius:9px;background:rgba(0,0,0,.65);overflow:hidden}
   .bossbar .fill{height:100%;width:100%;background:linear-gradient(180deg,#ff9d5c,#c0392b 55%,#7c1408);transition:width .2s ease}
+  .bossbar .track{position:relative}
+  .bossbar .shieldfill{position:absolute;top:0;right:0;height:100%;width:0;background:repeating-linear-gradient(115deg,rgba(255,233,168,.95) 0 7px,rgba(255,176,58,.95) 7px 14px);box-shadow:-2px 0 0 #fff3d6;transition:width .2s ease}
   .bossbar .bstatus{display:none;margin-top:4px;font-weight:800;font-size:clamp(11px,2vw,14px);color:#ffe9a8;text-shadow:0 2px 6px #000,0 0 12px rgba(255,90,46,.65)}
   .bossbar .bstatus.show{display:block}
   .splash{position:absolute;inset:0;display:grid;place-items:center;pointer-events:none;z-index:4;opacity:0;transition:opacity .45s ease}
@@ -1247,7 +1249,7 @@
 
     <div class="bossbar" id="bossbar">
       <div class="bname" id="bossName">CHEFE</div>
-      <div class="track"><div class="fill" id="bossFill"></div></div>
+      <div class="track"><div class="fill" id="bossFill"></div><div class="shieldfill" id="bossShieldFill"></div></div>
       <div class="bstatus" id="bossStatus"></div>
     </div>
 
@@ -3057,7 +3059,9 @@ function spawnEnemy(type, x, y){
     e.xp = Math.round(s.xp * escRei.xp);
     e.gold = [Math.round(s.gold[0] * escRei.gold),
               Math.round(s.gold[1] * escRei.gold)];
-    e.avaliacao = null;      /* {fase, t, alvoToken, alvoNome, total, golpes, bonus} */
+    e.avaliacao = null;      /* {fase, t, alvoToken, alvoNome, total, golpes, bonus, escudo, escudoMax} */
+    e.escudoAvaliar = 0;     /* escudo temporário do Avaliar: absorve antes da vida */
+    e.escudoAvaliarMax = 0;
     e.avaliacaoCd = 7;       /* primeira avaliação cedo na luta */
     e.rajadaCd = 5;
     e.danoPorJogador = {};   /* quem mais bateu nele: alvo do Avaliar */
@@ -6978,6 +6982,22 @@ function hurtEnemy(e, dmg, dir, crit, w){
     }
   }
   if (e.type === "furia" && e.alpha < 0.35) dmg = Math.round(dmg * 0.4);
+  /* escudo do Avaliar (Rei Demônio): absorve antes da vida, não é
+   * cura — o que sobrar some quando os 30s expiram */
+  var dmgCheio = dmg;
+  if (e.type === "demonio" && (e.escudoAvaliar || 0) > 0 && dmg > 0){
+    var absorvido = Math.min(e.escudoAvaliar, dmg);
+    e.escudoAvaliar -= absorvido; dmg -= absorvido;
+    if (e.avaliacao) e.avaliacao.escudo = Math.round(e.escudoAvaliar);
+    floater(e.x + rand(-8,8), e.y - e.r - 30,
+            "ESCUDO -" + absorvido, "#ffe9a8", 16);
+    burst(e.x, e.y - 10, "#ffb03a", 7, 150);
+    if (e.escudoAvaliar <= 0){
+      e.escudoAvaliar = 0;
+      floater(e.x, e.y - e.r - 44, "ESCUDO DO REI QUEBRADO!",
+              "#ffe9a8", 20);
+    }
+  }
   e.hp -= dmg; e.flash = 0.14;
   /* Rei Demônio medindo: dano direto de jogador (servo não conta).
    * Quem bateu vem de window.__reiAtacante (online: convidado) ou é
@@ -6992,11 +7012,11 @@ function hurtEnemy(e, dmg, dir, crit, w){
       e.danoPorJogador = e.danoPorJogador || {};
       var regAutor = e.danoPorJogador[chaveAutor] ||
         (e.danoPorJogador[chaveAutor] = { nome:nomeAutor, total:0 });
-      regAutor.nome = nomeAutor; regAutor.total += dmg;
+      regAutor.nome = nomeAutor; regAutor.total += dmgCheio;
       var avRei = e.avaliacao;
       if (avRei && avRei.fase === "avaliando" &&
           chaveAutor === avRei.alvoToken){
-        avRei.total += dmg; avRei.golpes++;
+        avRei.total += dmgCheio; avRei.golpes++;
       }
     }
   }
@@ -8279,7 +8299,7 @@ var BOOKS = [
     { h:"Um quarto portal se abriu", t:"Depois dos três pesadelos, um <b>quarto portal</b> rasgou o lobby: vermelho sangue, cheiro de ferro quente. Do outro lado fica o <b>Salão do Rei Demônio</b>. Como os outros, <b>não tem trava de nível</b> — mas a crônica avisa sem rodeio: ele foi feito pra ser <b>difícil abaixo do nível 100</b>, <b>não tão fácil acima de 100</b> e só vira passeio perto do <b>150</b>. Impossível pra ninguém: todo golpe dele é telegrafado e dá pra rolar pra fora." },
     { h:"Duas salas antes do trono", t:"Ninguém cai direto no rei. Primeiro o <b>Salão das Correntes</b>: legionários de ferro negro e um arauto que cospe fogo de longe. Depois a <b>Antecâmara do Trono</b>: um guarda de escudo torre, carniceiros rápidos que avançam de garra e outro arauto — com <b>faixas de lava</b> no chão. Só então a porta abre pro trono. Ele te espera <b>sentado</b>, cabeça baixa, machado gigante plantado do lado. Aí ele levanta. Devagar." },
     { h:"Ele evolui a cada entrada", t:"O Rei <b>sobe de nível sozinho</b>: <b>cada pessoa que entra</b> no salão dele conta um passinho — time de quatro entrando junto sobe quatro. É coisa pouca por entrada, ele fica mais forte <b>devagar, sem saltos</b>: um tiquinho mais de vida e de dano por nível, até o <b>teto do nível 30</b>. Hoje ele está no <b>nível {{reiNivel}}</b> — o portal e a barra dele mostram o nível antes da luta. Recrutar um rei evoluído custa mais, mas ele também levanta como servo mais forte, na mesma proporção pouca." },
-    { h:"Os poderes do Rei", t:"O machado dele varre um arco enorme em <b>combo avançando</b> — não fica na frente. Quando ergue o machado pro céu, vem a <b>Chuva Infernal</b>: círculos vermelhos no chão marcam onde o céu vai explodir; sai de dentro deles. Se o chão tremer ao redor dele, é a <b>erupção</b>: afasta, porque o anel inteiro explode. E quando ele agacha, vai <b>pular em cima de você</b> — o círculo marca o pouso. Com a vida baixa ele <b>ferve</b>: fica mais rápido e a aura de brasa queima quem encostar. Ele também solta a <b>Rajada do Trono</b>: o círculo claro marca o alcance e o vento <b>empurra você e teus servos pra longe</b> — parede segura, mas o meio da sala vira escorregador. E tem o <b>Avaliar</b>: o olho dele se abre sobre <b>um</b> jogador (em time, quem mais bateu nele) e por <b>30 segundos</b> ele mede o dano direto desse recruta. Fechou a conta, <b>15% do golpe médio medido</b> somam no dano dele por <b>outros 30 segundos</b>, com uma <b>aura poderosa brilhando</b> o tempo todo — apagou a aura, o bônus acabou e ele volta ao dano normal. Teu dano não muda em nenhum momento; e segurar os golpes grandes durante a avaliação é estratégia legítima, porque sem dano mostrado não tem bônus. No meio da luta ele chama <b>legionários</b> duas vezes. O QTE dele é o machado gigante descendo: segura a lâmina no slow motion, igual aos outros chefes — e a mão gigante dele também agarra pelo pescoço, então rola no telegrafe." },
+    { h:"Os poderes do Rei", t:"O machado dele varre um arco enorme em <b>combo avançando</b> — não fica na frente. Quando ergue o machado pro céu, vem a <b>Chuva Infernal</b>: círculos vermelhos no chão marcam onde o céu vai explodir; sai de dentro deles. Se o chão tremer ao redor dele, é a <b>erupção</b>: afasta, porque o anel inteiro explode. E quando ele agacha, vai <b>pular em cima de você</b> — o círculo marca o pouso. Com a vida baixa ele <b>ferve</b>: fica mais rápido e a aura de brasa queima quem encostar. Ele também solta a <b>Rajada do Trono</b>: o círculo claro marca o alcance e o vento <b>empurra você e teus servos pra longe</b> — parede segura, mas o meio da sala vira escorregador. E tem o <b>Avaliar</b>: o olho dele se abre sobre <b>um</b> jogador (em time, quem mais bateu nele) e por <b>30 segundos</b> ele mede o dano direto desse recruta. Fechou a conta, <b>15% do golpe médio medido</b> somam no dano dele e <b>15% da vida máxima do avaliado</b> viram um <b>escudo temporário</b> dele (a camada dourada na barra do chefe), tudo por <b>outros 30 segundos</b>, com uma <b>aura poderosa brilhando</b> o tempo todo — apagou a aura, o bônus acabou, o escudo que sobrou some e ele volta ao dano normal. Não é cura: quebrar o escudo na porrada funciona. Teu dano e tua vida não mudam em nenhum momento; e segurar os golpes grandes durante a avaliação é estratégia legítima, porque sem dano mostrado não tem bônus. No meio da luta ele chama <b>legionários</b> duas vezes. O QTE dele é o machado gigante descendo: segura a lâmina no slow motion, igual aos outros chefes — e a mão gigante dele também agarra pelo pescoço, então rola no telegrafe." },
     { h:"O que cai do salão", t:"A legião dropa <b>Chifre do Rei Demônio</b> e <b>Sangue Real</b> (e Ferro, como sempre). Com eles a Forja faz o <b>Machado do Rei Demônio</b> — varre largo, sangra o alvo e pesa na mão — e a Loja tem a skin <b>Herdeiro do Trono</b>. O próprio rei, ao cair, larga chifre e sangue garantidos, além de uma montanha de ouro e XP." },
     { h:"Recrutar o Rei", t:"Sim, recruta: morto, o Rei Demônio levanta com <b>Levantar Servo</b> igual aos outros chefes — mas <b>rei cobra caro</b>. Além do custo normal do exército, ele pede <b>mana extra, 6 Fragmentos de Alma e ouro</b>: no nível 50 são <b>+85 de mana, 6 almas e 4.250 de ouro</b>; no 100, <b>+60 de mana, 6 almas e 2.500 de ouro</b>; no 150, <b>+45 de mana, 6 almas e 1.500 de ouro</b>. O preço exato aparece no botão antes de levantar, e se não der pra pagar, nada é cobrado. Como servo ele é uma muralha com machado — mas respeita os mesmos tetos: <b>10 na masmorra, 5 invocáveis no duelo</b>, e morte na masmorra continua sendo pra sempre. Guarda o rei bem, recruta." }
   ]}
@@ -10829,7 +10849,10 @@ function demonioBlast(e, b){
  * solo é você), mede por 30s o dano direto desse jogador (servo não
  * conta), pega 15% do golpe médio medido (teto +45) e soma no dano
  * dele por 30s — com aura poderosa brilhando o tempo todo — depois
- * expira e ele volta ao dano normal. O jogador avaliado continua
+ * expira e ele volta ao dano normal. Avalia também a VIDA do mesmo
+ * jogador: 15% da vida máxima dele viram ESCUDO temporário visível
+ * do Rei pelos mesmos 30s (não é cura; o que sobrar some na
+ * expiração). O jogador avaliado continua
  * com o dano dele, sem perder nada. Recarga de 45s depois de expirar
  * pra não empilhar. Não bater durante a avaliação é estratégia
  * válida: sem golpe medido, sem bônus. */
@@ -10883,13 +10906,15 @@ function reiEscolherAlvoAvaliacao(e){
 function reiIniciarAvaliacao(e){
   var alvo = reiEscolherAlvoAvaliacao(e);
   e.avaliacao = { fase:"avaliando", t:30, alvoToken:alvo.token,
-                  alvoNome:alvo.nome, total:0, golpes:0, bonus:0 };
+                  alvoNome:alvo.nome, total:0, golpes:0, bonus:0,
+                  alvoVidaMax:alvo.vidaMax || 0, escudo:0, escudoMax:0 };
   SFX.roar(); shake = Math.max(shake, 8);
   ringFx(e.x, e.y, 190, "#ffb03a", 0.7);
   floater(e.x, e.y - e.r - 40, "O REI ESTÁ AVALIANDO " +
           String(alvo.nome).toUpperCase() + "!", "#ffb03a", 22);
   toast("O Rei Demônio avalia " + alvo.nome + " por 30s, recruta: " +
-        "15% do golpe médio dele viram dano do Rei por 30s. " +
+        "15% do golpe médio dele viram dano do Rei e 15% da vida " +
+        "máxima dele viram escudo do Rei, tudo por 30s. " +
         "Segurar o dano agora também é estratégia.", "#ffb03a");
 }
 function reiAtualizarAvaliacao(e, dt){
@@ -10909,27 +10934,36 @@ function reiAtualizarAvaliacao(e, dt){
     if (av.t > 0) return;
     var media = av.golpes ? av.total / av.golpes : 0;
     av.bonus = Math.min(45, Math.round(media * 0.15));
-    if (av.bonus > 0){
+    /* vida do mesmo jogador: 15% da vida máxima viram escudo */
+    var vidaMaxAlvo = av.alvoVidaMax ||
+      (av.alvoToken === "local" && player ? player.maxHp : 0);
+    av.escudoMax = Math.round(vidaMaxAlvo * 0.15);
+    av.escudo = av.escudoMax;
+    if (av.bonus > 0 || av.escudoMax > 0){
       av.fase = "bonus"; av.t = 30;
       e.dmg = (e.dmgBase || e.dmg) + av.bonus;
+      e.escudoAvaliar = av.escudo; e.escudoAvaliarMax = av.escudoMax;
       SFX.roar(); shake = Math.max(shake, 12);
       screenFlash("#ffb03a", 0.28);
       ringFx(e.x, e.y, 260, "#ffb03a", 0.8);
       burst(e.x, e.y, "#ffb03a", 54, 360);
       floater(e.x, e.y - e.r - 44,
-        "AVALIAÇÃO FECHADA: +" + av.bonus + " DE DANO POR 30s!",
-        "#ffb03a", 23);
+        "AVALIAÇÃO FECHADA: +" + av.bonus + " DE DANO · ESCUDO " +
+        av.escudoMax + " POR 30s!", "#ffb03a", 23);
       toast("O Rei mediu " + av.alvoNome + ": golpe médio de " +
-            Math.round(media) + " em " + av.golpes + " golpe(s). " +
-            "Ele ganhou +" + av.bonus + " de dano por 30s (dano dele: " +
-            e.dmg + "). O dano de " + av.alvoNome + " não mudou.",
+            Math.round(media) + " em " + av.golpes + " golpe(s) e " +
+            "vida máxima de " + Math.round(vidaMaxAlvo) + ". Ele " +
+            "ganhou +" + av.bonus + " de dano e um escudo de " +
+            av.escudoMax + " por 30s (dano dele: " + e.dmg + "). " +
+            "Não é cura: o escudo que sobrar some na expiração. " +
+            "O dano e a vida de " + av.alvoNome + " não mudaram.",
             "#ffb03a");
     } else {
       e.avaliacao = null; e.avaliacaoCd = 30;
       floater(e.x, e.y - e.r - 40, "NÃO MOSTROU DANO… SEM BÔNUS.",
               "#ffe9a8", 20);
-      toast(av.alvoNome + " não mostrou dano na avaliação, recruta — " +
-            "o Rei não ganhou bônus nenhum.", "#ffe9a8");
+      toast(av.alvoNome + " não mostrou dano nem vida na avaliação, " +
+            "recruta — o Rei não ganhou bônus nenhum.", "#ffe9a8");
     }
     return;
   }
@@ -10944,11 +10978,14 @@ function reiAtualizarAvaliacao(e, dt){
         grav:-34, glow:true });
     if (av.t > 0) return;
     e.dmg = e.dmgBase || e.dmg;
+    var escudoRestante = Math.round(e.escudoAvaliar || 0);
+    e.escudoAvaliar = 0; e.escudoAvaliarMax = 0;
     e.avaliacao = null; e.avaliacaoCd = 45;
     ringFx(e.x, e.y, 170, "#e8f4ff", 0.55);
     floater(e.x, e.y - e.r - 40, "O BÔNUS DO REI ACABOU.", "#e8f4ff", 21);
     toast("A aura apagou, recruta: o bônus de +" + av.bonus +
-          " expirou e o Rei voltou ao dano normal (" + e.dmg + ").",
+          " expirou, o escudo restante (" + escudoRestante +
+          ") sumiu e o Rei voltou ao dano normal (" + e.dmg + ").",
           "#e8f4ff");
   }
 }
@@ -14888,7 +14925,8 @@ function drawEnemy(e){
     ctx.textAlign = "center";
     ctx.font = "900 17px Spectral, serif";
     var txtAv = avD.fase === "bonus"
-      ? "BÔNUS +" + avD.bonus + " · " + segAv + "s"
+      ? "BÔNUS +" + avD.bonus + " · ESCUDO " +
+        Math.round(e.escudoAvaliar || avD.escudo || 0) + " · " + segAv + "s"
       : "AVALIANDO " + String(avD.alvoNome || "").toUpperCase() +
         " · " + segAv + "s";
     ctx.strokeStyle = "rgba(0,0,0,0.88)"; ctx.lineWidth = 5;
@@ -14899,15 +14937,25 @@ function drawEnemy(e){
   }
   if (e.boss && state === "playing"){
     document.getElementById("bossFill").style.width = clamp(e.hp / e.maxHp * 100, 0, 100) + "%";
+    var shieldEl = document.getElementById("bossShieldFill");
+    /* camada do escudo: proporcional à vida do chefe seria um fio
+     * invisível (300 em 52 mil) — piso visual de 2,2% quando existe,
+     * número exato vai no status da barra */
+    if (shieldEl) shieldEl.style.width = (e.escudoAvaliar || 0) > 0
+      ? Math.max(2.2, clamp(e.escudoAvaliar / Math.max(1, e.maxHp) * 100, 0, 100)) + "%"
+      : "0%";
     var statusEl = document.getElementById("bossStatus");
     if (statusEl){
       var txtStatus = "";
       if (e.type === "demonio" && e.avaliacao){
         var segSt = Math.max(0, Math.ceil(e.avaliacao.t));
         txtStatus = e.avaliacao.fase === "bonus"
-          ? "Aura do Avaliar: +" + e.avaliacao.bonus + " de dano · expira em " + segSt + "s"
+          ? "Aura do Avaliar: +" + e.avaliacao.bonus + " de dano · escudo " +
+            Math.round(e.escudoAvaliar || e.avaliacao.escudo || 0) +
+            "/" + Math.round(e.escudoAvaliarMax || e.avaliacao.escudoMax || 0) +
+            " · expira em " + segSt + "s"
           : "Avaliando " + e.avaliacao.alvoNome + " · " + segSt +
-            "s (15% do golpe médio vira bônus de 30s)";
+            "s (15% do golpe médio e da vida máxima viram bônus de 30s)";
       }
       if (statusEl.dataset.txt !== txtStatus){
         statusEl.dataset.txt = txtStatus;
@@ -15498,6 +15546,6 @@ updateHUD();
 updateObjective();
 requestAnimationFrame(frame);
 </script>
-<script src="online.js?v=20261220y"></script>
+<script src="online.js?v=20261220z"></script>
 </body>
 </html>

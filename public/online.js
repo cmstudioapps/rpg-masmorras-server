@@ -526,12 +526,15 @@ function onlBuscarReiDemonio(){
   }).catch(function(){ /* portal mostra o último nível conhecido */ });
 }
 window.__onlJogadoresNaLuta = function(){
-  var lista = [{ token:"local", nome:player ? player.name : "Recruta" }];
+  var lista = [{ token:"local", nome:player ? player.name : "Recruta",
+                 vidaMax:player ? Math.round(player.maxHp || 120) : 120 }];
   if (onlInstancia)
     Object.keys(onlRemotos).forEach(function(token){
       var r = onlRemotos[token];
       if (r.instanciaId === onlInstancia.id && !r.morto)
-        lista.push({ token:token, nome:r.nome || "Recruta" });
+        lista.push({ token:token, nome:r.nome || "Recruta",
+                     vidaMax:r.vidaMax ||
+                       Math.round(120 + 8 * Math.max(0, (r.nivel || 1) - 1)) });
     });
   return lista;
 };
@@ -3330,14 +3333,17 @@ function onlAgendarReconexao(){
 /* presença: o protocolo só carrega x/y/vx/vy/nivel/skin/ambiente/anim/
    direcao. Arma+nível, vida %, golpe, movimento, rolamento e conjuração
    vão codificados no `anim` (texto curto [A-Za-z0-9_:-] até 40):
-   a-<arma>-<nivelArma>-<vidaPct>-<golpe>-<andando>-<rolando>-<conjurando> */
+   a-<arma>-<nivelArma>-<vidaPct>-<golpe>-<andando>-<rolando>-<conjurando>-<vidaMax>
+   (vidaMax no fim: cliente antigo ignora, e é ela que o Avaliar do
+   Rei usa pra calcular o escudo de quem ele escolheu) */
 function onlCodAnim(){
   if (!player) return "parado";
   var vidaPct = onlClamp(Math.round(player.hp / Math.max(1,player.maxHp) * 100),0,100);
   var nivelArma = (player.weaponLevels && player.weaponLevels[player.weapon]) || 1;
   return "a-" + player.weapon + "-" + nivelArma + "-" + vidaPct + "-" +
     (player.swingT > 0 ? 1 : 0) + "-" + (player.moving ? 1 : 0) + "-" +
-    (player.rollT > 0 ? 1 : 0) + "-" + ((player.castT || 0) > 0 ? 1 : 0);
+    (player.rollT > 0 ? 1 : 0) + "-" + ((player.castT || 0) > 0 ? 1 : 0) +
+    "-" + Math.round(player.maxHp || 120);
 }
 function onlDecAnim(anim, remoto){
   remoto.arma = remoto.arma || "treino";
@@ -3355,6 +3361,8 @@ function onlDecAnim(anim, remoto){
   remoto.andando = p[5] === "1";
   remoto.rolando = p[6] === "1";
   remoto.conjurando = p[7] === "1";
+  if (p[8] !== undefined)
+    remoto.vidaMax = onlClamp(Math.round(onlNum(p[8],0)), 0, 100000);
 }
 function onlEnviarPresenca(forcar){
   if (!onlConectado || !player) return;
@@ -4412,7 +4420,9 @@ function onlSerializarInimigo(e, idx){
     avaliacao:e.avaliacao ? {
       fase:e.avaliacao.fase, t:onlR1(Math.max(0, e.avaliacao.t)),
       alvoNome:String(e.avaliacao.alvoNome || "").slice(0, 24),
-      bonus:e.avaliacao.bonus || 0 } : null
+      bonus:e.avaliacao.bonus || 0,
+      escudo:Math.round(e.escudoAvaliar || e.avaliacao.escudo || 0),
+      escudoMax:Math.round(e.escudoAvaliarMax || e.avaliacao.escudoMax || 0) } : null,
   };
 }
 function onlSerializarServos(){
@@ -4528,7 +4538,9 @@ function onlNovoInimigoRemoto(s){
     grabCd:0, qteCd:0, vulnerableT:0,
     introY:s.introY || 0, swingT:s.swingT || 0, hopT:0,
     seated:s.seated || 0, reiNivel:s.reiNivel || 0,
-    avaliacao:s.avaliacao || null, dmgBase:s.dmg || base.dmg
+    avaliacao:s.avaliacao || null, dmgBase:s.dmg || base.dmg,
+    escudoAvaliar:s.avaliacao ? (s.avaliacao.escudo || 0) : 0,
+    escudoAvaliarMax:s.avaliacao ? (s.avaliacao.escudoMax || 0) : 0
   };
 }
 function onlAplicarSnapshot(msg){
@@ -4594,18 +4606,22 @@ function onlAplicarSnapshot(msg){
     if (s.dmg) e.dmg = s.dmg;
     var faseAntes = e.avaliacao ? e.avaliacao.fase : null;
     e.avaliacao = s.avaliacao || null;
+    e.escudoAvaliar = e.avaliacao ? (e.avaliacao.escudo || 0) : 0;
+    e.escudoAvaliarMax = e.avaliacao ? (e.avaliacao.escudoMax || 0) : 0;
     if (e.type === "demonio" && faseAntes !== (e.avaliacao && e.avaliacao.fase)){
       if (e.avaliacao && e.avaliacao.fase === "avaliando")
         onlToast("O Rei Demônio avalia " + e.avaliacao.alvoNome +
-          " por 30s, recruta: 15% do golpe médio dele viram bônus " +
-          "de dano por 30s.", "#ffb03a");
+          " por 30s, recruta: 15% do golpe médio e da vida máxima " +
+          "dele viram dano e escudo do Rei por 30s.", "#ffb03a");
       else if (e.avaliacao && e.avaliacao.fase === "bonus")
         onlToast("Avaliação fechada: o Rei ganhou +" +
-          e.avaliacao.bonus + " de dano por 30s, aura acesa. " +
-          "O dano do avaliado não mudou.", "#ffb03a");
+          e.avaliacao.bonus + " de dano e escudo de " +
+          (e.avaliacao.escudoMax || 0) + " por 30s, aura acesa. " +
+          "O dano e a vida do avaliado não mudaram.", "#ffb03a");
       else if (faseAntes === "bonus")
-        onlToast("A aura apagou, recruta: o bônus do Rei expirou e " +
-          "ele voltou ao dano normal.", "#e8f4ff");
+        onlToast("A aura apagou, recruta: o bônus do Rei expirou, " +
+          "o escudo restante sumiu e ele voltou ao dano normal.",
+          "#e8f4ff");
     }
     if (estavaVivo && e.dead) onlCelebrarMorteRemota(idx, e);
   });

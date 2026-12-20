@@ -164,4 +164,21 @@ assert(online.includes('deServo'), 'dano de servo não conta na avaliação');
 const mediaExemplo = 200;
 assert(Math.round(mediaExemplo * 0.15) === 30, '15% do golpe médio 200 = +30');
 
+
+/* Avaliar também a vida: 15% da vida máxima do mesmo jogador viram
+ * ESCUDO temporário visível por 30s (não é cura, resto some) */
+for (const trecho of ['av.escudoMax = Math.round(vidaMaxAlvo * 0.15)',
+                      'e.escudoAvaliar = av.escudo',
+                      'var absorvido = Math.min(e.escudoAvaliar, dmg)',
+                      'ESCUDO DO REI QUEBRADO!',
+                      'bossShieldFill',
+                      'o escudo restante']) {
+  assert(html.includes(trecho), 'escudo do Avaliar presente: ' + trecho);
+}
+assert(online.includes('escudo:Math.round(e.escudoAvaliar'),
+  'escudo do Avaliar no snapshot pros convidados');
+assert(online.includes('vidaMax:r.vidaMax'), 'vida máxima do convidado chega ao host');
+assert(Math.round(912 * 0.15) === 137, '15% da vida máxima 912 = escudo 137');
+assert(Math.round(1312 * 0.15) === 197, '15% da vida máxima 1312 = escudo 197');
+
 console.log('\nREI DEMÔNIO OK');

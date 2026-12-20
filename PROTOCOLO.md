@@ -196,12 +196,18 @@ um passinho (teto 30, guardado no banco do servidor). `membroEntrou`
 na mesma ida carrega o `reiNivel` atualizado, pra quem entrou primeiro
 ficar sabendo do nível final quando o time termina de entrar. No
 snapshot, o inimigo Rei leva `reiNivel`, `dmg` e `avaliacao`
-(`{ fase: "avaliando"|"bonus", t, alvoNome, bonus }` ou `null`) e os
+(`{ fase: "avaliando"|"bonus", t, alvoNome, bonus, escudo, escudoMax }`
+ou `null` — escudo é o temporário do Avaliar: 15% da vida máxima do
+avaliado, absorve antes da vida e some na expiração) e os
 cadáveres levam `reiNivel`; a rajada de vento do Rei vai como
 `acao:"rajadaRei"` com `dados { cena, sala, x, y, r }` (cada convidado
 empurra o próprio corpo) e o efeito `vento` entra nos efeitos do
 snapshot. Intenção de dano (`dano`) marca `dados.deServo` quando o
-golpe foi de servo — dano de servo não conta na avaliação do Rei.
+golpe foi de servo — dano de servo não conta na avaliação do Rei. A
+vida máxima de cada jogador viaja no fim do campo `anim` da presença
+(`a-<arma>-<nivelArma>-<vidaPct>-<golpe>-<andando>-<rolando>-<conjurando>-<vidaMax>`;
+cliente antigo ignora o sufixo) — é ela que o host usa pra calcular o
+escudo de quem o Rei escolheu avaliar.
 { "type": "membroSaiu", "token": "bia", "nome": "Bia", "instanciaId": "inst_ab12cd",
   "motivo": "saiu|desconectou" }
 { "type": "host", "instanciaId": "inst_ab12cd", "hostToken": "bia", "voceHost": true }

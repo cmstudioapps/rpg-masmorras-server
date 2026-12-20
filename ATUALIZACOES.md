@@ -7,6 +7,47 @@ mudança, não só o que foi feito.
 
 ---
 
+## 2026-12-20 (parte 21) — Avaliar também a vida: escudo temporário do Rei
+
+Ajuste do Caio: o **Avaliar** do Rei Demônio avalia também a **vida**
+do mesmo jogador escolhido (quem mais bateu nele — critério mantido,
+ele achou mais justo que aleatório) e faz o mesmo: **15% da vida
+máxima** do avaliado viram **escudo temporário visível** do Rei pelos
+mesmos **30s** do bônus de dano, com a mesma **aura poderosa**
+brilhando. **Não é cura**: o escudo absorve dano antes da vida,
+quebrar na porrada funciona, e o que sobrar **some na expiração**
+junto com o bônus. Dano e vida do avaliado não mudam.
+
+Números: vida máxima 912 (Nv ~100) → escudo **137**; 1.312 (Nv ~150)
+→ **197** — um ou dois golpes absorvidos, não uma segunda barra de
+vida. O escudo aparece como **camada dourada listrada própria na
+barra do chefe** (piso visual de 2,2% da largura, porque 300 em 52
+mil de vida seria um fio invisível; o número exato vai no status da
+barra e no rótulo sobre a cabeça dele), com floater "ESCUDO -X" a
+cada absorção e "ESCUDO DO REI QUEBRADO!" quando zera. A avaliação
+mede o golpe **cheio** mesmo com escudo absorvendo, pra escudo não
+esconder dano da próxima avaliação. Sem golpe medido mas com vida
+lida, o escudo ainda sai (a vida ele viu); sem os dois, sem bônus.
+
+A vida máxima de cada jogador agora viaja no fim do campo `anim` da
+presença (cliente antigo ignora o sufixo; sem ela, o host estima pela
+fórmula de nível). Snapshot leva `escudo`/`escudoMax` na avaliação —
+convidado, time e sala desta rede veem escudo subir, absorver e
+expirar igual ao host, com avisos de abertura/fecho/expiração
+carregando os números. Livro da biblioteca atualizado.
+
+Verificação: `npm test` inteiro exit 0 (garantias novas em
+`test/rei-demonio.js`). E2E dois jogadores
+(`~/workspace/.tmp-pw/e2e-escudo-avaliar.js`, prints em
+`shots-escudo-avaliar/`): avaliou quem mais bateu (vida máxima 2.000
+lida da presença), fechou com +30 de dano e escudo 300 nos dois
+lados, golpe de 120 absorvido com vida intacta (escudo 180 nos dois),
+golpe de 250 quebrou o escudo e 70 passaram pra vida, expiração
+apagou escudo restante e aura nos dois, camada da barra zerada.
+Relógio de 30s acelerado no teste, como antes.
+
+---
+
 ## 2026-12-20 (parte 20) — O Rei Demônio evolui sozinho + Rajada do Trono + Avaliar
 
 Ordens do Caio: o Rei **sobe de nível sozinho a cada entrada** no
