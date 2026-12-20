@@ -38,6 +38,7 @@ o servidor reiniciar (aí é login de novo; o progresso fica salvo).
 | `POST /api/login` | `{ "username", "password" }` | `200 { ok, username, session }` | `400`, `401` usuário/senha incorretos, `429` |
 | `POST /api/logout` | `Authorization: Bearer <session>` e/ou corpo `{ "session" }` | `200 { ok }` | — |
 | `GET /api/eu` | `Authorization: Bearer <session>` | `200 { ok, username }` | `401` sessão expirada |
+| `GET /api/rei-demonio` | — (público) | `200 { ok, rei: { nivel, entradas, nivelMax } }` | — |
 
 Rate limit: 30 tentativas de cadastro/login por IP a cada 5 minutos.
 
@@ -169,7 +170,7 @@ membro entrando/saindo de instância).
 ### Portal e instância
 
 ```json
-{ "type": "portal", "destino": "gladiador" }   // gladiador | dragao | furia | biblioteca
+{ "type": "portal", "destino": "gladiador" }   // gladiador | dragao | furia | demonio | biblioteca
 { "type": "sairInstancia" }                    // volta pro lobby
 ```
 
@@ -188,6 +189,19 @@ Servidor → cliente:
   "puxadoPor": "ana", "membros": ["ana", "bia"] }
 { "type": "saiuInstancia", "instanciaId": "inst_ab12cd" }
 { "type": "membroEntrou", "token": "bia", "nome": "Bia", "instanciaId": "inst_ab12cd" }
+
+Rei Demônio (evolução por entrada): `entrouInstancia` de destino
+`demonio` carrega `reiNivel`/`reiSubiu` — cada pessoa que entra conta
+um passinho (teto 30, guardado no banco do servidor). `membroEntrou`
+na mesma ida carrega o `reiNivel` atualizado, pra quem entrou primeiro
+ficar sabendo do nível final quando o time termina de entrar. No
+snapshot, o inimigo Rei leva `reiNivel`, `dmg` e `avaliacao`
+(`{ fase: "avaliando"|"bonus", t, alvoNome, bonus }` ou `null`) e os
+cadáveres levam `reiNivel`; a rajada de vento do Rei vai como
+`acao:"rajadaRei"` com `dados { cena, sala, x, y, r }` (cada convidado
+empurra o próprio corpo) e o efeito `vento` entra nos efeitos do
+snapshot. Intenção de dano (`dano`) marca `dados.deServo` quando o
+golpe foi de servo — dano de servo não conta na avaliação do Rei.
 { "type": "membroSaiu", "token": "bia", "nome": "Bia", "instanciaId": "inst_ab12cd",
   "motivo": "saiu|desconectou" }
 { "type": "host", "instanciaId": "inst_ab12cd", "hostToken": "bia", "voceHost": true }

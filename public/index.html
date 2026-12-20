@@ -110,6 +110,8 @@
   .bossbar .bname{font-family:"Luckiest Guy","Spectral",serif;font-weight:800;letter-spacing:.16em;color:#ffd9a0;text-shadow:0 2px 8px #000;font-size:clamp(13px,2.4vw,18px);margin-bottom:5px}
   .bossbar .track{height:15px;border:2px solid #c9a24d;border-radius:9px;background:rgba(0,0,0,.65);overflow:hidden}
   .bossbar .fill{height:100%;width:100%;background:linear-gradient(180deg,#ff9d5c,#c0392b 55%,#7c1408);transition:width .2s ease}
+  .bossbar .bstatus{display:none;margin-top:4px;font-weight:800;font-size:clamp(11px,2vw,14px);color:#ffe9a8;text-shadow:0 2px 6px #000,0 0 12px rgba(255,90,46,.65)}
+  .bossbar .bstatus.show{display:block}
   .splash{position:absolute;inset:0;display:grid;place-items:center;pointer-events:none;z-index:4;opacity:0;transition:opacity .45s ease}
   .splash.show{opacity:1}
   .splash .inner{text-align:center;color:#f5e9c8;text-shadow:0 3px 16px #000;padding:0 16px}
@@ -1246,6 +1248,7 @@
     <div class="bossbar" id="bossbar">
       <div class="bname" id="bossName">CHEFE</div>
       <div class="track"><div class="fill" id="bossFill"></div></div>
+      <div class="bstatus" id="bossStatus"></div>
     </div>
 
     <div class="hud">
@@ -1312,7 +1315,7 @@
       </button>
       <button class="touch-btn touch-control servo" id="btnServo" data-control="servo" data-editor-label="Levantar Servo" aria-label="Levantar servo do cadáver próximo">
         <svg viewBox="0 0 100 100" aria-hidden="true"><g><ellipse cx="50" cy="42" rx="27" ry="26" fill="#f2ecd9" stroke="#2a1a12" stroke-width="4"/><rect x="36" y="60" width="28" height="14" rx="4" fill="#e9e2cf" stroke="#2a1a12" stroke-width="4"/><ellipse cx="39" cy="42" rx="8" ry="10" fill="#17121f"/><ellipse cx="61" cy="42" rx="8" ry="10" fill="#17121f"/><circle cx="39" cy="42" r="3.6" fill="#b78cff"/><circle cx="61" cy="42" r="3.6" fill="#b78cff"/><path d="M50 52 l-5 9 h10Z" fill="#17121f"/><path d="M43 62 v10 M50 62 v10 M57 62 v10" stroke="#3a3350" stroke-width="3"/></g></svg>
-        <span class="ctl-name">LEVANTAR</span><small id="servoLabel">servo</small>
+        <span class="ctl-name" id="servoName">LEVANTAR</span><small id="servoLabel">servo</small>
       </button>
       <button class="touch-btn touch-control dash" id="btnRoll" data-control="dash" data-editor-label="Dash / rolar" aria-label="Rolar para esquivar">
         <svg viewBox="0 0 100 100" aria-hidden="true"><g fill="none" stroke="#fff3d6" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 34h38a12 12 0 1 0-12-12M8 52h52a12 12 0 1 1-12 12M16 70h30"/><path d="M66 28l18 22-18 22" stroke="#ffb03a"/></g></svg>
@@ -1399,6 +1402,7 @@ var WORLD_SIZES = {
   arena:      { w:1728, h:1080 },
   dragao:     { w:1728, h:1080 },
   noite:      { w:1728, h:1080 },
+  demonio:    { w:1728, h:1080 },
   duelo:      { w:1920, h:1200 } /* arena de duelo 1x1: a maior de todas */
 };
 var WW = WORLD_SIZES.lobby.w, WH = WORLD_SIZES.lobby.h;
@@ -1620,6 +1624,8 @@ var MUSIC_THEMES = {
             arp:[77,81,84,81,79,77,74,77], bass:41 },
   noite:  { bpm:88,  wave:"triangle", chords:[[45,52,57,60],[41,48,53,57],[38,45,50,53],[40,47,52,56]],
             arp:[69,72,76,72,74,72,68,69], bass:33 },
+  demonio:{ bpm:82,  wave:"sawtooth", chords:[[38,45,50,53],[36,43,48,51],[41,48,53,56],[34,41,46,49]],
+            arp:[62,65,69,65,63,62,58,62], bass:26 },
   duelo:  { bpm:122, wave:"sawtooth", chords:[[50,57,62,65],[46,53,58,62],[41,48,53,57],[48,55,60,64]],
             arp:[74,77,81,77,74,72,74,77], bass:38 }
 };
@@ -1765,7 +1771,9 @@ var MATERIALS = {
   brasa:  { name:"Cristal de Brasa", color:"#ff9d5c" },
   garra:  { name:"Garra Lunar",      color:"#cfe3ff" },
   vazio:  { name:"Essência do Vazio",color:"#7a4fd0" },
-  pelo:   { name:"Pelo Sombrio",     color:"#3a3350" }
+  pelo:   { name:"Pelo Sombrio",     color:"#3a3350" },
+  chifre: { name:"Chifre do Rei Demônio", color:"#e8dcc0" },
+  sangue: { name:"Sangue Real",      color:"#c2182e" }
 };
 var WEAPONS = {
   treino:  { name:"Espada de Treino", kind:"espada", dmg:20, cd:0.36, range:92,  arc:1.9, crit:0.08, color:"#c8a06a", cost:null,
@@ -1789,7 +1797,9 @@ var WEAPONS = {
   reidragao:{ name:"Espada do Rei Dragão", kind:"espada", dmg:66, cd:0.42, range:104, arc:2.1, crit:0.16, color:"#ff5a2e", burn:14,
              cost:{escama:8, nucleo:4, dourado:3}, desc:"Forjada do próprio Rei Dragão. Queima tudo que toca." },
   vazio:   { name:"Lâmina do Vazio", kind:"katana", dmg:60, cd:0.3, range:100, arc:1.9, crit:0.3, color:"#7a4fd0", bleed:10, lifesteal:0.12,
-             cost:{vazio:5, garra:3}, desc:"Rouba vida a cada corte. A Fúria da Noite em forma de lâmina." }
+             cost:{vazio:5, garra:3}, desc:"Rouba vida a cada corte. A Fúria da Noite em forma de lâmina." },
+  machadorei:{ name:"Machado do Rei Demônio", kind:"machado", dmg:84, cd:0.8, range:112, arc:2.5, crit:0.14, color:"#c2182e", bleed:16,
+             cost:{chifre:2, sangue:4, ferro:6}, desc:"O machado de duas lâminas do trono. Lento, enorme e sangra quem encosta." }
 };
 var SPELLS = {
   fogo:    { name:"Bola de Fogo", mana:20, color:"#ff7a2e", cost:null,
@@ -1835,7 +1845,9 @@ var SKINS = {
   nevasca:{ name:"Nevasca Lunar", price:1450, hoodie:"#bfe6ff", hoodieDark:"#5a9cc9", hair:"#ffffff", hairDark:"#a8cdea", cap:"#2e6f9e", aura:"#dff4ff", cape:"#2e6f9e", trail:"#ffffff", fx:"snow", pack:"#5a9cc9", packDark:"#2e6f9e", patch:"#dff4ff",
             desc:"Tempestade de neve em miniatura: capa gelada, flocos e vapor frio." },
   furia:  { name:"Sombra da Fúria", price:1700, hoodie:"#171221", hoodieDark:"#07040f", hair:"#241d38", hairDark:"#07040f", cap:"#171221", aura:"#7a4fd0", cape:"#07040f", trail:"#7a4fd0", fx:"shadow", pack:"#171221", packDark:"#07040f", patch:"#7a4fd0",
-            desc:"O leão negro em forma de Tony: aura roxa, capa viva e passos de sombra." }
+            desc:"O leão negro em forma de Tony: aura roxa, capa viva e passos de sombra." },
+  herdeiro:{ name:"Herdeiro do Trono", price:2200, hoodie:"#3a0d14", hoodieDark:"#1c060a", hair:"#e8dcc0", hairDark:"#b8a888", cap:"#7c0f1e", aura:"#c2182e", cape:"#24060c", trail:"#c2182e", fx:"flame", pack:"#2a1216", packDark:"#140608", patch:"#e8b84b",
+            desc:"Ferro negro e vermelho sangue, capa do trono e brasa nos passos. O rei aprovaria — com ciúme." }
 };
 /* Monstros: comportamento genérico + visual próprio por tipo */
 var MONSTERS = {
@@ -1856,7 +1868,13 @@ var MONSTERS = {
   morcego:{ name:"Morcego do Vazio", hp:60,  speed:158, dmg:18, r:17, xp:46, gold:[15,28],ai:"dasher", atkCd:1.3, mats:{vazio:0.3, pelo:0.3} },
   espectro:{name:"Espectro",         hp:90,  speed:88,  dmg:26, r:21, xp:62, gold:[20,38],ai:"caster", atkCd:2.1, proj:"vazio", mats:{vazio:0.5, alma:0.3} },
   pantera:{ name:"Pantera Negra",    hp:150, speed:138, dmg:30, r:25, xp:78, gold:[24,44],ai:"charger",atkCd:2.2, mats:{garra:0.5, pelo:0.4} },
-  furia:  { name:"Fúria da Noite",   hp:2100,speed:150, dmg:40, r:46, xp:600,gold:[700,900],ai:"boss", boss:true, mats:{garra:1, vazio:1} }
+  furia:  { name:"Fúria da Noite",   hp:2100,speed:150, dmg:40, r:46, xp:600,gold:[700,900],ai:"boss", boss:true, mats:{garra:1, vazio:1} },
+  /* Salão do Rei Demônio (conteúdo de nível alto, sem trava) */
+  legionario:{name:"Legionário do Trono",hp:1500,speed:102,dmg:40,r:24,xp:260,gold:[90,150],ai:"melee",atkCd:1.1,mats:{sangue:0.45,chifre:0.18} },
+  arauto: { name:"Arauto das Brasas",hp:1050,speed:86, dmg:44, r:21, xp:300,gold:[110,170],ai:"caster",atkCd:1.8,proj:"fogo",mats:{sangue:0.5,alma:0.25} },
+  carniceiro:{name:"Carniceiro",     hp:1750,speed:146,dmg:48, r:26, xp:340,gold:[120,190],ai:"charger",atkCd:2.1,mats:{chifre:0.4,sangue:0.3} },
+  guarda: { name:"Guarda do Trono",  hp:3400,speed:58, dmg:56, r:32, xp:520,gold:[180,280],ai:"tank",  atkCd:1.8,mats:{chifre:0.55,ferro:0.4} },
+  demonio:{ name:"Rei Demônio",      hp:52000,speed:88,dmg:92, r:58, xp:4000,gold:[3500,5000],ai:"boss",boss:true,mats:{chifre:1,sangue:1} }
 };
 var DUNGEONS = {
   arena: {
@@ -1891,12 +1909,23 @@ var DUNGEONS = {
       { name:"Antecâmara Sombria", foes:["pantera","espectro","lobo","espectro"] },
       { name:"Covil da Fúria",   foes:["furia"] }
     ]
+  },
+  demonio: {
+    name:"Salão do Rei Demônio", bossName:"Rei Demônio", danger:"Perigo: MORTE CERTA",
+    portal:"#c2182e", accent:"#7c0f1e",
+    floorA:"#33262a", floorB:"#2a1e24", wall:"#1c1216", wallTop:"#4a2a30", rug:"#6e0f1e",
+    rooms:[
+      { name:"Salão das Correntes", foes:["legionario","legionario","arauto","legionario"] },
+      { name:"Antecâmara do Trono", foes:["guarda","carniceiro","arauto","carniceiro"] },
+      { name:"Trono do Rei Demônio", foes:["demonio"] }
+    ]
   }
 };
 var PORTALS = [
-  { dungeon:"arena",  x:280,  label:"Gladiador Dourado" },
-  { dungeon:"dragao", x:680,  label:"Rei Dragão" },
-  { dungeon:"noite",  x:1080, label:"Fúria da Noite" },
+  { dungeon:"arena",  x:200,  label:"Gladiador Dourado" },
+  { dungeon:"dragao", x:520,  label:"Rei Dragão" },
+  { dungeon:"noite",  x:840,  label:"Fúria da Noite" },
+  { dungeon:"demonio",x:1160, label:"Rei Demônio" },
   { dungeon:"biblioteca", x:1480, label:"Biblioteca" }
 ];
 var STATIONS = [
@@ -2005,7 +2034,49 @@ function setArmyOrder(id, on){
 var deathChests = []; /* {dungeon, room, x, y, gold, mats, potions} */
 var servoCorpseHintShown = false;
 var runSnapshot = null; /* loot ao entrar na masmorra, p/ calcular o baú da morte */
-var bossKills = { arena:0, dragao:0, noite:0 };
+var bossKills = { arena:0, dragao:0, noite:0, demonio:0 };
+
+/* Rei Demônio evolui sozinho (Caio, 2026-12-20): cada ida nova na
+ * masmorra dele sobe o nível dele em 1. Quem guarda é o servidor
+ * (tabela meta, sobrevive a restart); o cliente só recebe o nível na
+ * entrada e mostra no portal, no livro e na barra do chefe. Teto 30
+ * e incremento PEQUENO por entrada, de propósito (Caio: "coisa
+ * pouca, ele fica mais forte devagar, sem saltos"): vida +0,35%/nível
+ * e dano +0,2%/nível (no teto 30: 52.000→~57.300 de vida, 92→97 de
+ * dano) — a curva dele
+ * (difícil <100, não tão fácil >100, muito fácil no 150) continua
+ * valendo e nunca vira impossível. Sem servidor (offline), o nível
+ * mora no aparelho. */
+var REI_DEMONIO_NIVEL_MAX = 30;
+var reiDemonioNivel = 1, reiDemonioEntradas = 0;
+try{
+  var reiSalvo = JSON.parse(window.localStorage.getItem("rpg-rei-demonio-nivel") || "null");
+  if (reiSalvo && reiSalvo.nivel) reiDemonioNivel =
+    clamp(Math.round(reiSalvo.nivel), 1, REI_DEMONIO_NIVEL_MAX);
+}catch(e){}
+function reiDemonioEscala(nivel){
+  var extra = clamp(Math.round(nivel || reiDemonioNivel), 1,
+                    REI_DEMONIO_NIVEL_MAX) - 1;
+  return { hp:1 + extra * 0.0035, dmg:1 + extra * 0.002,
+           xp:1 + extra * 0.01, gold:1 + extra * 0.01 };
+}
+function definirReiDemonio(nivel, entradas, anunciar){
+  var novo = clamp(Math.round(nivel || 1), 1, REI_DEMONIO_NIVEL_MAX);
+  var subiu = novo > reiDemonioNivel;
+  reiDemonioNivel = novo;
+  if (entradas != null) reiDemonioEntradas = Math.max(0, Math.round(entradas));
+  try{ window.localStorage.setItem("rpg-rei-demonio-nivel",
+    JSON.stringify({ nivel:reiDemonioNivel, entradas:reiDemonioEntradas })); }catch(e){}
+  if (anunciar && typeof toast === "function")
+    toast(subiu
+      ? "O Rei Demônio evoluiu: nível " + reiDemonioNivel +
+        ", recruta. Cada ida no salão dele deixa ele mais forte."
+      : "Rei Demônio nível " + reiDemonioNivel +
+        (reiDemonioNivel >= REI_DEMONIO_NIVEL_MAX
+          ? " — no teto da evolução dele." : " esperando no trono."),
+      "#ff8a7a");
+  return reiDemonioNivel;
+}
 
 /* ============================== controles customizáveis ==============================
    Celular: só analógico 360° + botões soltos. Posição salva em fração da
@@ -2323,8 +2394,39 @@ function raiseServantCost(){
     (1 + (spellLevel("servo") - 1) * 0.08));
   return raiseCostForArmy(armySize(), base);
 }
+/* Rei Demônio não se recruta por troco (decisão do Caio, 2026-12-20:
+ * "vc decide aí"): além do custo normal do exército, ele cobra peso
+ * próprio — mana extra, Fragmento de Alma e OURO — caindo conforme o
+ * nível do jogador sobe, porque quem já é lenda negocia melhor.
+ *   nível 50:  +85 mana, +6 alma, 4250 ouro
+ *   nível 100: +60 mana, +6 alma, 2500 ouro
+ *   nível 150: +45 mana, +6 alma, 1500 ouro (piso)
+ * (mana extra cabe no pool máximo de 170 somada ao custo base —
+ *  pesado de propósito, impossível nunca)
+ * O preço inteiro aparece no botão e no prompt antes de levantar. */
+function raiseCostForCorpse(corpse){
+  var c = raiseServantCost();
+  c.gold = 0;
+  if (corpse && corpse.type === "demonio"){
+    var lvl = player ? player.level : 1;
+    /* rei evoluído cobra mais: o nível que ele tinha ao cair entra
+     * no preço (mana +1 a cada 2 níveis, teto +10 — continua cabendo
+     * no pool; ouro +2%/nível; +1 alma a cada 10 níveis) */
+    var reiNv = clamp(Math.round(corpse.reiNivel || reiDemonioNivel), 1,
+                      REI_DEMONIO_NIVEL_MAX);
+    c.mana += clamp(Math.round(110 - lvl * 0.5), 45, 110) +
+              Math.min(10, Math.floor((reiNv - 1) / 2));
+    c.alma += 6 + Math.floor((reiNv - 1) / 10);
+    c.gold = Math.round(clamp(Math.round(6000 - lvl * 35), 1500, 6000) *
+                        (1 + (reiNv - 1) * 0.02));
+    c.rei = true;
+    c.reiNivel = reiNv;
+  }
+  return c;
+}
 function raiseCostText(c){
-  return c.mana + " mana" + (c.alma ? " + " + c.alma + "× Fragmento de Alma" : "");
+  return c.mana + " mana" + (c.alma ? " + " + c.alma + "× Fragmento de Alma" : "") +
+    (c.gold ? " + " + c.gold + " de ouro" : "");
 }
 function spellStats(id, levelOverride){
   var base = SPELLS[id];
@@ -2655,28 +2757,42 @@ function saveServants(){
              spellLevel:s.spellLevel || spellLevel("servo"),
              ownerName:s.ownerName || player.name,
              spells:(s.spells || []).slice(0, 2), weaponId:s.weaponId || null,
+             reiNivel:s.reiNivel || undefined,
              ordersOverride:s.ordersOverride || {} };
   }));
 }
-function createServant(type, boss, spellLvl, hpOverride, maxHpOverride){
+function createServant(type, boss, spellLvl, hpOverride, maxHpOverride, reiNivel){
   var base = MONSTERS[type];
   if (!base) return null;
   var stats = spellStats("servo", spellLvl || spellLevel("servo"));
   var hpScale = (boss ? 0.17 : 0.88) * stats.servantScale;
   var dmgScale = (boss ? 0.42 : 0.82) * stats.servantScale;
   var maxHp = Math.round(maxHpOverride || (base.hp * hpScale + player.level * 7));
+  /* Rei Demônio servo: a escala de boss comum daria ~8.800 de vida e
+   * quebraria esquadrão e duelo. Teto próprio: muralha de verdade,
+   * dano de elite, sem virar segundo jogador. */
+  /* rei evoluído vira servo mais forte na mesma proporção curta da
+   * evolução dele (+0,5%/nível, teto do nível 30 = +14,5%) */
+  var reiNvServo = type === "demonio"
+    ? clamp(Math.round(reiNivel || 1), 1, REI_DEMONIO_NIVEL_MAX) : 0;
+  var reiForca = 1 + Math.max(0, reiNvServo - 1) * 0.005;
+  if (type === "demonio" && !maxHpOverride)
+    maxHp = Math.round((2400 * stats.servantScale + player.level * 7) * reiForca);
   return {
     type:type, name:base.name, boss:!!boss, ownerName:player.name,
     spellLevel:stats.level, x:player.x + 58, y:player.y + 18, vx:0, vy:0,
     r:Math.round((boss ? base.r * 0.74 : base.r) * stats.servantSize),
     hp:clamp(Math.round(hpOverride || maxHp), 1, maxHp), maxHp:maxHp,
-    speed:Math.max(158, base.speed * (0.96 + stats.level * 0.025)),
-    dmg:Math.max(8, Math.round(base.dmg * dmgScale)),
+    speed:type === "demonio" ? 132
+      : Math.max(158, base.speed * (0.96 + stats.level * 0.025)),
+    dmg:type === "demonio" ? Math.round(78 * stats.servantScale * reiForca)
+      : Math.max(8, Math.round(base.dmg * dmgScale)),
     ai:base.ai, proj:base.proj, t:rand(0,10), walk:rand(0,6), face:player.face,
     atkCd:0.45, flash:0, kx:0, ky:0, dead:false, alpha:1, rise:1,
     seed:rand(0,100), lookT:rand(1,3), aggro:null, aggroT:0, hazardTick:0,
     id:"sv" + Date.now().toString(36) + Math.floor(Math.random() * 1e6).toString(36),
     spells:[null, null], weaponId:null, ordersOverride:{},
+    reiNivel:reiNvServo || undefined,
     energy:70 + stats.level * 12, maxEnergy:70 + stats.level * 12,
     energyRegen:7 + stats.level * 1.1, castCd:1.2, castT:0, castColor:null,
     orderAlertT:0, carrying:null, propCd:0
@@ -2690,7 +2806,8 @@ function restoreServants(){
   saved.forEach(function(item){
     if (!item || !MONSTERS[item.type]) return;
     var sv = createServant(item.type, !!item.boss,
-      clamp(Math.round(item.spellLevel || 1), 1, 5), item.hp, item.maxHp);
+      clamp(Math.round(item.spellLevel || 1), 1, 5), item.hp, item.maxHp,
+      item.reiNivel);
     if (sv){
       if (item.id) sv.id = String(item.id); /* id estável: esquadrão salvo */
       if (servants.some(function(x){ return x.id === sv.id; }))
@@ -2748,6 +2865,11 @@ function enterDungeon(id, opts){
   }
   splitSquad(opts.selectedIds || null);
   tropaOculta = false; /* ida nova começa com o esquadrão a postos */
+  /* Rei Demônio evolui por pessoa que entra: online quem conta é o
+   * servidor; sem servidor, o nível mora neste aparelho */
+  if (id === "demonio" &&
+      !(window.__onl && window.__onl.estado().conectado))
+    definirReiDemonio(reiDemonioNivel + 1, reiDemonioEntradas + 1, true);
   scene = id;
   runSnapshot = { gold:player.gold, potions:player.potions, mats:{} };
   for (var k in player.materials) runSnapshot.mats[k] = player.materials[k];
@@ -2903,6 +3025,8 @@ function loadRoom(idx){
     hazards = [{ kind:"lava", x:300, y:730, w:260, h:64 }, { kind:"lava", x:1168, y:730, w:260, h:64 }];
   if (scene === "noite" && idx === 2)
     hazards = [{ kind:"void", x:624, y:740, w:480, h:64, phase:0 }];
+  if (scene === "demonio" && idx === 1)
+    hazards = [{ kind:"lava", x:420, y:740, w:300, h:60 }, { kind:"lava", x:1008, y:740, w:300, h:60 }];
   if (idx > 0 && idx < d.rooms.length - 1)
     splash("SALA " + (idx+1) + " DE " + d.rooms.length, roomDef.name, "");
   if (bossRef) setTimeout(function(){ if (state === "playing" && bossRef && !bossRef.dead) SFX.roar(); }, 650);
@@ -2922,6 +3046,22 @@ function spawnEnemy(type, x, y){
     grabCd:(typeof GRAB_DEFS !== "undefined" && GRAB_DEFS[type]) ? (s.boss ? rand(5,7) : rand(3.5,6.5)) : 0,
     qteCd:s.boss ? rand(7,10) : 0, vulnerableT:0
   };
+  if (type === "demonio"){
+    e.seated = 1; /* nasce sentado no trono */
+    /* nível evoluído entra na vida/dano/loot desta luta */
+    e.reiNivel = reiDemonioNivel;
+    var escRei = reiDemonioEscala(e.reiNivel);
+    e.hp = e.maxHp = Math.round(s.hp * escRei.hp);
+    e.dmg = Math.round(s.dmg * escRei.dmg);
+    e.dmgBase = e.dmg; /* Avaliar soma por cima e expira de volta pra cá */
+    e.xp = Math.round(s.xp * escRei.xp);
+    e.gold = [Math.round(s.gold[0] * escRei.gold),
+              Math.round(s.gold[1] * escRei.gold)];
+    e.avaliacao = null;      /* {fase, t, alvoToken, alvoNome, total, golpes, bonus} */
+    e.avaliacaoCd = 7;       /* primeira avaliação cedo na luta */
+    e.rajadaCd = 5;
+    e.danoPorJogador = {};   /* quem mais bateu nele: alvo do Avaliar */
+  }
   enemies.push(e);
   if (s.boss) bossRef = e;
   return e;
@@ -2946,16 +3086,18 @@ function updateObjective(){
   }
   if (scene === "biblioteca"){
     o.innerHTML = touch
-      ? "Biblioteca · <b>" + Object.keys(booksRead).length + "/8 livros</b>"
+      ? "Biblioteca · <b>" + Object.keys(booksRead).length + "/" + BOOKS.length + " livros</b>"
       : "Biblioteca de Estudos — <b>" + Object.keys(booksRead).length +
-        "/8 livros lidos</b> · área segura";
+        "/" + BOOKS.length + " livros lidos</b> · área segura";
     bb.classList.remove("show");
     return;
   }
   var d = DUNGEONS[scene], alive = aliveEnemies().length;
   if (bossRef && !bossRef.dead){
     o.innerHTML = "Derrote <b>" + esc(d.bossName) + "</b>!";
-    document.getElementById("bossName").textContent = d.bossName.toUpperCase();
+    document.getElementById("bossName").textContent = d.bossName.toUpperCase() +
+      (bossRef.type === "demonio"
+        ? " · NV " + (bossRef.reiNivel || reiDemonioNivel) : "");
     document.getElementById("bossFill").style.width = clamp(bossRef.hp / bossRef.maxHp * 100, 0, 100) + "%";
     bb.classList.add("show");
   } else {
@@ -2975,7 +3117,7 @@ function updateObjective(){
 var el = {};
 ["lvl","hpFill","hpNum","mpFill","mpNum","gold","potions","potLabel","weaponName","spellName",
  "weaponArt","bagBtnArt","spellManaBar","servantsBox","servantsNum","useLabel","btnUse",
- "btnSpell1","btnSpell2","btnSpell3","spellArt1","spellArt2","spellArt3","btnServo","servoLabel","btnPot",
+ "btnSpell1","btnSpell2","btnSpell3","spellArt1","spellArt2","spellArt3","btnServo","servoLabel","servoName","btnPot",
  "spellLabel1","spellLabel2","spellLabel3","spellShade1","spellShade2","spellShade3"].forEach(function(id){
   el[id] = document.getElementById(id);
 });
@@ -3013,49 +3155,56 @@ function updateTouchSpellButtons(){
 function updateServoButton(){
   var btn = el.btnServo;
   if (!btn || !player) return;
-  /* em área segura o mesmo botão chama/dispensa a tropa (não há cadáver
-   * no lobby, e o celular não tem o chip do exército tão à mão) */
+  function rotular(nome, sub, aria){
+    btn.classList.add("show", "ready");
+    btn.classList.remove("no-mana", "locked");
+    if (el.servoName && el.servoName.textContent !== nome)
+      el.servoName.textContent = nome;
+    if (el.servoLabel && el.servoLabel.textContent !== sub)
+      el.servoLabel.textContent = sub;
+    btn.setAttribute("aria-label", aria);
+  }
+  /* LEVANTAR só em contexto: cadáver por perto manda no botão */
+  var cadaverPerto = state === "playing" && !areaSegura() &&
+    scene !== "duelo" && typeof nearestCorpse === "function"
+    ? nearestCorpse(servoCastRange()) : null;
+  if (cadaverPerto && !grab && !qte){
+    var known = !!player.spells.servo;
+    var custo = raiseCostForCorpse(cadaverPerto);
+    var podePagar = player.mp >= custo.mana &&
+      matCount("alma") >= custo.alma && player.gold >= (custo.gold || 0);
+    btn.classList.toggle("show", true);
+    btn.classList.toggle("ready", known && podePagar);
+    btn.classList.toggle("no-mana", known && !podePagar);
+    btn.classList.toggle("locked", !known);
+    if (el.servoName) el.servoName.textContent = "LEVANTAR";
+    var text = !known ? "não aprendido" : raiseCostText(custo);
+    if (el.servoLabel && el.servoLabel.textContent !== text)
+      el.servoLabel.textContent = text;
+    btn.setAttribute("aria-label", !known
+      ? "Levantar Servo ainda não aprendido: aprende na Mesa de Magias do lobby"
+      : "Levantar servo do cadáver próximo, custa " + raiseCostText(custo) +
+        " (exército atual: " + custo.army + ")");
+    return;
+  }
+  /* Guardar/chamar NÃO some (Caio, 2026-12-20): havendo tropa, o botão
+   * fica visível sempre — lobby e masmorra, perto ou longe de inimigo.
+   * Em campo vira GUARDAR TROPA; guardada vira CHAMAR TROPA. */
   if (state === "playing" && areaSegura() && armySize() > 0){
-    btn.classList.add("show", "ready");
-    btn.classList.remove("no-mana", "locked");
-    var rotulo = servosChamados ? "dispensar" : "chamar tropa";
-    if (el.servoLabel && el.servoLabel.textContent !== rotulo)
-      el.servoLabel.textContent = rotulo;
-    btn.setAttribute("aria-label", servosChamados
-      ? "Dispensar o exército e deixar o lobby limpo"
-      : "Chamar teu exército de " + armySize() + " servo(s) pro teu lado");
+    rotular(servosChamados ? "GUARDAR" : "CHAMAR", "tropa",
+      servosChamados
+        ? "Guardar a tropa e deixar o lobby limpo"
+        : "Chamar teu exército de " + armySize() + " servo(s) pro teu lado");
     return;
   }
-  /* na masmorra, sem cadáver por perto, o mesmo botão guarda/chama a
-   * tropa (perto de cadáver ele volta a ser LEVANTAR) */
-  if (state === "playing" && scene !== "duelo" && servants.length &&
-      !(typeof nearestCorpse === "function" && nearestCorpse(servoCastRange()))){
-    btn.classList.add("show", "ready");
-    btn.classList.remove("no-mana", "locked");
-    var rotuloM = tropaOculta ? "chamar tropa" : "guardar tropa";
-    if (el.servoLabel && el.servoLabel.textContent !== rotuloM)
-      el.servoLabel.textContent = rotuloM;
-    btn.setAttribute("aria-label", tropaOculta
-      ? "Chamar o esquadrão de volta pro teu lado"
-      : "Guardar o esquadrão: some do campo e ninguém morre escondido");
+  if (state === "playing" && scene !== "duelo" && servants.length){
+    rotular(tropaOculta ? "CHAMAR" : "GUARDAR", "tropa",
+      tropaOculta
+        ? "Chamar o esquadrão de volta pro teu lado"
+        : "Guardar o esquadrão: some do campo e ninguém morre escondido");
     return;
   }
-  var near = state === "playing" && !grab && !qte &&
-             typeof nearestCorpse === "function" && !!nearestCorpse(servoCastRange());
-  btn.classList.toggle("show", near);
-  var known = !!player.spells.servo;
-  var custo = raiseServantCost();
-  var podePagar = player.mp >= custo.mana && matCount("alma") >= custo.alma;
-  btn.classList.toggle("ready", near && known && podePagar);
-  btn.classList.toggle("no-mana", known && !podePagar);
-  btn.classList.toggle("locked", !known);
-  var text = !known ? "não aprendido" : raiseCostText(custo);
-  if (el.servoLabel && el.servoLabel.textContent !== text)
-    el.servoLabel.textContent = text;
-  btn.setAttribute("aria-label", !known
-    ? "Levantar Servo ainda não aprendido: aprende na Mesa de Magias do lobby"
-    : "Levantar servo do cadáver próximo, custa " + raiseCostText(custo) +
-      " (exército atual: " + custo.army + ")");
+  btn.classList.remove("show", "ready", "no-mana", "locked");
 }
 var xpFillEl = document.querySelector(".bar.xp i");
 function backpackIconInner(skin){
@@ -3260,7 +3409,7 @@ function showMenu(){
     var name = document.getElementById("nameInput").value.trim().slice(0,16) || "Tony";
     if (!player || state === "menu" && !player.started){
       player = newPlayer(name); player.started = true;
-      deathChests = []; bossKills = { arena:0, dragao:0, noite:0 };
+      deathChests = []; bossKills = { arena:0, dragao:0, noite:0, demonio:0 };
       restoreServants();
     } else player.name = name;
     hidePanel();
@@ -5714,7 +5863,7 @@ function showPause(){
     "<div><small>Nível</small><b>" + player.level + "</b></div>" +
     "<div><small>Abates</small><b>" + player.kills + "</b></div>" +
     "<div><small>Ouro</small><b>" + player.gold + "</b></div>" +
-    "<div><small>Chefes caídos</small><b>" + (bossKills.arena + bossKills.dragao + bossKills.noite) + "</b></div></div>" +
+    "<div><small>Chefes caídos</small><b>" + (bossKills.arena + bossKills.dragao + bossKills.noite + (bossKills.demonio || 0)) + "</b></div></div>" +
     '<div class="btn-row"><button class="big-btn" id="resumeBtn">CONTINUAR</button>' +
     '<button class="ghost-btn" id="replayIntroBtn">Rever abertura</button>' +
     '<button class="ghost-btn" id="pauseFsBtn">Tela cheia</button>' +
@@ -5752,7 +5901,7 @@ function showPause(){
     servants = []; saveServants();
     fallenServants = []; saveFallenServants();
     armyOrders = armyPreset("equilibrado"); saveArmyOrders();
-    deathChests = []; bossKills = { arena:0, dragao:0, noite:0 };
+    deathChests = []; bossKills = { arena:0, dragao:0, noite:0, demonio:0 };
     hidePanel(); state = "playing"; loadLobby();
   });
   document.getElementById("replayIntroBtn").addEventListener("click", function(){
@@ -5860,6 +6009,7 @@ function randomDropWeapon(){
     arena:["ferro","adagas","lanca","machado","martelo"],
     dragao:["ignea","cajado","machado","reidragao"],
     noite:["katana","cajado","vazio","adagas"],
+    demonio:["machadorei","machado","reidragao","vazio"],
     lobby:["ferro","adagas"]
   };
   var pool = pools[scene] || pools.arena;
@@ -5868,7 +6018,7 @@ function randomDropWeapon(){
   return use[irand(0, use.length - 1)];
 }
 function dropSpecialLoot(e){
-  var elite = ["bruto","golem","pantera","cultista","espectro"].indexOf(e.type) >= 0;
+  var elite = ["bruto","golem","pantera","cultista","espectro","guarda","arauto"].indexOf(e.type) >= 0;
   if (e.boss){
     dropItem("scroll", e.x, e.y, { spell:randomUnknownSpell() });
     dropItem("weapon", e.x, e.y, { weapon:randomDropWeapon() });
@@ -6566,6 +6716,15 @@ function castFail(msg, color){
 function castSpell(){
   if (grab || qte || player.rollT > 0 || (player.castAnimT || 0) > 0) return;
   var id = player.spell, s = spellStats(id);
+  var a = aimAngle(), md = magicDmg() * s.power;
+  var corpse = null, first = null, custoServo = null;
+  if (id === "servo"){
+    corpse = nearestCorpse(servoCastRange());
+    if (!corpse){ castFail("Nenhum cadáver por perto! Chega junto do corpo.", "#d9c2ff"); return; }
+    custoServo = raiseCostForCorpse(corpse);
+    s.mana = custoServo.mana;
+    s.almaCost = custoServo.alma;
+  }
   if (player.mp < s.mana){
     castFail("Sem mana! Precisa de " + s.mana +
       (id === "servo" ? " (custo sobe com o exército: " + armySize() + " servo(s))" : "") +
@@ -6573,15 +6732,17 @@ function castSpell(){
     return;
   }
   if (id === "servo" && s.almaCost > 0 && matCount("alma") < s.almaCost){
-    castFail("Exército grande pesa: precisa de " + s.almaCost +
+    castFail((custoServo && custoServo.rei
+        ? "O Rei Demônio cobra caro: precisa de "
+        : "Exército grande pesa: precisa de ") + s.almaCost +
       "× Fragmento de Alma (tu tem " + matCount("alma") + ").", "#d9c2ff");
     return;
   }
-  var a = aimAngle(), md = magicDmg() * s.power;
-  var corpse = null, first = null;
-  if (id === "servo"){
-    corpse = nearestCorpse(servoCastRange());
-    if (!corpse){ castFail("Nenhum cadáver por perto! Chega junto do corpo.", "#d9c2ff"); return; }
+  if (id === "servo" && custoServo && custoServo.gold > 0 &&
+      player.gold < custoServo.gold){
+    castFail("O Rei Demônio não se vende por troco: precisa de " +
+      custoServo.gold + " de ouro (tu tem " + player.gold + ").", "#ffb03a");
+    return;
   }
   if (id === "raio"){
     first = nearestEnemy(player.x, player.y, s.range, null);
@@ -6593,6 +6754,11 @@ function castSpell(){
   player.mp -= s.mana;
   if (id === "servo" && s.almaCost > 0)
     player.materials.alma = matCount("alma") - s.almaCost;
+  if (id === "servo" && custoServo && custoServo.gold > 0){
+    player.gold -= custoServo.gold;
+    floater(player.x, player.y - 84,
+      "-" + custoServo.gold + " de ouro pro Rei", "#ffd23e", 19);
+  }
   player.castAnimT = id === "meteoro" ? 0.30 : 0.16;
   player.castT = 0.38;
   player.castColor = s.color;
@@ -6742,7 +6908,7 @@ function nearestCorpse(maxD){
 function raiseServant(corpse, stats){
   corpses = corpses.filter(function(c){ return c !== corpse; });
   var sv = createServant(corpse.type, !!corpse.boss,
-    stats ? stats.level : spellLevel("servo"));
+    stats ? stats.level : spellLevel("servo"), null, null, corpse.reiNivel);
   if (!sv) return null;
   sv.x = corpse.x; sv.y = corpse.y; sv.face = angTo(corpse, player);
   sv.rise = 0;
@@ -6813,6 +6979,27 @@ function hurtEnemy(e, dmg, dir, crit, w){
   }
   if (e.type === "furia" && e.alpha < 0.35) dmg = Math.round(dmg * 0.4);
   e.hp -= dmg; e.flash = 0.14;
+  /* Rei Demônio medindo: dano direto de jogador (servo não conta).
+   * Quem bateu vem de window.__reiAtacante (online: convidado) ou é
+   * o jogador local quando nenhum servo foi o autor. */
+  if (e.type === "demonio" && !e.dead){
+    var autorRei = (typeof window !== "undefined" && window.__reiAtacante) || null;
+    var servoAutor = (typeof window !== "undefined" &&
+                      window.__ultimoAtacanteServo) || null;
+    if (!servoAutor || autorRei){
+      var chaveAutor = autorRei ? autorRei.token : "local";
+      var nomeAutor = autorRei ? autorRei.nome : (player ? player.name : "Recruta");
+      e.danoPorJogador = e.danoPorJogador || {};
+      var regAutor = e.danoPorJogador[chaveAutor] ||
+        (e.danoPorJogador[chaveAutor] = { nome:nomeAutor, total:0 });
+      regAutor.nome = nomeAutor; regAutor.total += dmg;
+      var avRei = e.avaliacao;
+      if (avRei && avRei.fase === "avaliando" &&
+          chaveAutor === avRei.alvoToken){
+        avRei.total += dmg; avRei.golpes++;
+      }
+    }
+  }
   var kb = e.boss ? 26 : 185;
   e.kx += Math.cos(dir) * kb; e.ky += Math.sin(dir) * kb;
   if (w){
@@ -6850,7 +7037,8 @@ function killEnemy(e){
   if (e.boss){ screenFlash("#ffffff", 0.5); hitstopT = Math.max(hitstopT, 0.09); SFX.boom(); }
   shake = Math.max(shake, e.boss ? 15 : 4);
   /* cadáver fica no chão: dá pra levantar como servo */
-  corpses.push({ type:e.type, x:e.x, y:e.y, r:e.r, boss:e.boss, t:32, face:e.face });
+  corpses.push({ type:e.type, x:e.x, y:e.y, r:e.r, boss:e.boss, t:32, face:e.face,
+                 reiNivel:e.reiNivel || undefined });
   if (!servoCorpseHintShown){
     servoCorpseHintShown = true;
     toast(player.spells.servo
@@ -6864,7 +7052,7 @@ function killEnemy(e){
   dropXpOrbs(e.x, e.y, e.xp, e.boss ? 12 : null);
   dropSpecialLoot(e);
   if (e.boss){
-    bossKills[scene]++;
+    bossKills[scene] = (bossKills[scene] || 0) + 1;
     projectiles = projectiles.filter(function(p){ return p.friendly; });
     enemies.forEach(function(o){
       if (!o.dead && o !== e){ o.dead = true; burst(o.x, o.y, "#cfc4a4", 16, 180); }
@@ -6926,7 +7114,8 @@ var PROP_THEME = {
   lobby:  ["caixa","vaso","cristal","barril","vaso","caixa"],
   arena:  ["barril","caixa","vaso","estatua","tocha","barril"],
   dragao: ["pedra","cristal","barril","pilar","tocha","pedra"],
-  noite:  ["cristal","pedra","vaso","estatua","tocha","cristal"]
+  noite:  ["cristal","pedra","vaso","estatua","tocha","cristal"],
+  demonio:["estatua","tocha","pilar","barril","estatua","tocha"]
 };
 var PROP_SPOTS = [[220,880],[1500,880],[220,240],[1500,240],[520,200],[1200,200],[420,920],[1300,920]];
 var PROP_SPOTS_LOBBY = [[180,560],[1580,560],[420,420],[1340,420],[180,920],[1580,920]];
@@ -6947,6 +7136,7 @@ function spawnProps(sceneId, room){
 function themeMat(){
   return scene === "arena" ? ["dourado","solar","couro"][irand(0,2)]
        : scene === "dragao" ? ["escama","nucleo","brasa"][irand(0,2)]
+       : scene === "demonio" ? ["sangue","chifre","ferro"][irand(0,2)]
        : scene === "noite" ? ["garra","vazio","pelo"][irand(0,2)] : "ferro";
 }
 function damageProp(b, dmg, dir){
@@ -7005,7 +7195,8 @@ function openChest(){
       value:Math.round(gold/8), t:rand(0,6) });
   var d = DUNGEONS[scene];
   var matPool = scene === "arena" ? ["dourado","solar","couro"]
-              : scene === "dragao" ? ["escama","nucleo","brasa"] : ["garra","vazio","pelo"];
+              : scene === "dragao" ? ["escama","nucleo","brasa"]
+              : scene === "demonio" ? ["sangue","chifre","ferro"] : ["garra","vazio","pelo"];
   var n = chest.bossChest ? 5 : 2;
   for (var j = 0; j < n; j++)
     pickups.push({ kind:"mat", mat:matPool[irand(0,2)], x:chest.x, y:chest.y-8,
@@ -7274,7 +7465,8 @@ var cut = null; /* {kind, t, dur, dungeon, boss, stage} */
 var BOSS_TITLES = {
   gladiador:{ kicker:"O CAMPEÃO INVICTO DA ARENA", epithet:"“Ninguém sai da minha arena de pé.”" },
   dragao:{ kicker:"O TIRANO DAS CHAMAS", epithet:"“Meu tesouro… e você vira cinzas.”" },
-  furia:{ kicker:"O LEÃO QUE DEVORA A LUA", epithet:"“A noite já te encontrou.”" }
+  furia:{ kicker:"O LEÃO QUE DEVORA A LUA", epithet:"“A noite já te encontrou.”" },
+  demonio:{ kicker:"O REI SENTADO NO TRONO DE FERRO", epithet:"“Você veio longe pra morrer, recruta.”" }
 };
 function showCutTitle(kicker, big, epithet){
   document.getElementById("cutKicker").textContent = kicker;
@@ -7291,11 +7483,12 @@ function startCutscene(kind){
     cut = { kind:kind, t:0, dur:3.0, stage:0 };
     var camP = projPoint(player.x, player.y);
     cam.x = camP.x; cam.y = camP.y - 40; cam.zoom = 1.55;
-    showCutTitle(d.danger.toUpperCase(), d.name, "Chefe: " + d.bossName + " · 3 salas até ele");
+    showCutTitle(d.danger.toUpperCase(), d.name, "Chefe: " + d.bossName + " · " + (d.rooms.length - 1) + " salas até ele");
     burst(player.x, player.y, d.portal, 40, 260);
     ringFx(player.x, player.y, 120, d.portal, 0.8);
   } else {
-    cut = { kind:kind, t:0, dur:3.6, stage:0, boss:bossRef };
+    cut = { kind:kind, t:0, dur:bossRef.type === "demonio" ? 5.4 : 3.6,
+            stage:0, boss:bossRef };
     var camB = projPoint(bossRef.x, bossRef.y);
     cam.x = camB.x; cam.y = camB.y; cam.zoom = 1.5;
     bossRef.introT = 0;
@@ -7303,6 +7496,7 @@ function startCutscene(kind){
     if (bossRef.type === "dragao"){ bossRef.introY = -260; }
     if (bossRef.type === "furia"){ bossRef.alpha = 0; }
     if (bossRef.type === "gladiador"){ bossRef.shieldUp = true; }
+    if (bossRef.type === "demonio"){ bossRef.seated = 1; }
     hideCutTitle();
   }
 }
@@ -7317,7 +7511,7 @@ function endCutscene(){
   document.body.classList.remove("cutscene");
   hideCutTitle();
   snapCamera();
-  if (bossRef){ bossRef.alpha = 1; bossRef.introY = 0; }
+  if (bossRef){ bossRef.alpha = 1; bossRef.introY = 0; bossRef.seated = 0; }
   state = "playing";
   if (wasBoss && bossRef && !bossRef.dead){
     updateObjective(); /* barra de vida do boss surge agora */
@@ -7416,6 +7610,30 @@ function updateCutscene(dt){
         showCutTitle(BOSS_TITLES.furia.kicker, "FÚRIA DA NOITE", BOSS_TITLES.furia.epithet);
       }
       if (Math.random() < 0.8) soulParticles(b.x + rand(-60,60), b.y + 26, "#7a4fd0", 1);
+    } else if (b.type === "demonio"){
+      /* sentado no trono -> levanta devagar, pega o machado gigante */
+      var riseP = clamp((cut.t - 1.1) / 2.6, 0, 1);
+      var riseEase = riseP * riseP * (3 - 2 * riseP);
+      b.seated = 1 - riseEase;
+      b.face = Math.PI / 2; /* olhando pra baixo, pro recruta */
+      if (cut.t > 0.55 && cut.stage === 0){
+        cut.stage = 1; SFX.roar();
+        shake = Math.max(shake, 6);
+        floater(b.x, b.y - 150, "Quem ousa entrar no meu salão?", "#ff8a7a", 20);
+      }
+      if (riseP > 0 && riseP < 1 && Math.random() < 0.55)
+        soulParticles(b.x + rand(-80, 80), b.y + 44, "#ff5a3c", 1);
+      if (riseP >= 1 && cut.stage === 1){
+        cut.stage = 2; shake = 17; SFX.roar(); SFX.boom();
+        b.swingT = 0.4;
+        ringFx(b.x, b.y, 280, "#c2182e", 0.8);
+        burst(b.x, b.y + 40, "#ff5a3c", 58, 360);
+        burst(b.x, b.y + 40, "#ffb03a", 30, 260);
+        screenFlash("#7c0f1e", 0.42);
+        showCutTitle(BOSS_TITLES.demonio.kicker, "REI DEMÔNIO",
+                     BOSS_TITLES.demonio.epithet);
+      }
+      if (Math.random() < 0.6) soulParticles(b.x + rand(-75,75), b.y + 38, "#ff5a3c", 1);
     } else if (b.type === "gladiador"){
       if (cut.t > 0.7 && cut.stage === 0){
         cut.stage = 1; SFX.roar();
@@ -7974,7 +8192,7 @@ function drawIntro(){
 
 /* ============================== biblioteca de estudos ==============================
    No lugar de tutorial: um portal no lobby leva a uma biblioteca segura,
-   com fadas e 8 livros físicos. O jogador lê o que quiser, na ordem que
+   com fadas e livros físicos. O jogador lê o que quiser, na ordem que
    quiser. Livro lido ganha selo e para de brilhar tanto. */
 var BOOKS_KEY = "rpg-masmorras-livros-lidos";
 var booksRead = {};
@@ -7996,7 +8214,8 @@ var BOOK_ART = {
   bau:'<svg viewBox="0 0 100 100"><g fill="none" stroke="#5a3a1e" stroke-width="4" stroke-linejoin="round"><path d="M16 44 a34 20 0 0 1 68 0 Z" fill="#7a4a9e"/><rect x="16" y="44" width="68" height="34" rx="5" fill="#5e3670"/><rect x="43" y="38" width="14" height="20" rx="3" fill="#ffd23e"/><circle cx="50" cy="48" r="3.4" fill="#5a3a1e"/></g></svg>',
   tesouros:'<svg viewBox="0 0 100 100"><g fill="none" stroke="#8a5a1e" stroke-width="4" stroke-linejoin="round"><path d="M50 14 L76 40 L50 86 L24 40 Z" fill="#8fe3ff"/><path d="M24 40 H76 M50 14 L38 40 L50 86 L62 40" stroke="#3a7ca8"/><circle cx="24" cy="78" r="9" fill="#ffd23e"/><circle cx="78" cy="80" r="7" fill="#ffd23e"/></g></svg>',
   loja:'<svg viewBox="0 0 100 100"><g fill="none" stroke="#8a5a1e" stroke-width="4" stroke-linejoin="round"><path d="M36 20 L16 34 L28 50 L34 44 V82 H66 V44 L72 50 L84 34 L64 20 a14 10 0 0 1 -28 0 Z" fill="#2f7de1"/><path d="M42 62 h16 v12 h-16 Z" fill="#ffffff"/><path d="M42 62 h16 v4 h-16 Z" fill="#d63a2a" stroke="none"/></g></svg>',
-  diario:'<svg viewBox="0 0 100 100"><g fill="none" stroke="#5a4632" stroke-width="4" stroke-linecap="round"><circle cx="50" cy="50" r="36" fill="#f7efdb"/><path d="M50 22 L58 50 L50 78 L42 50 Z" fill="#c0392b"/><path d="M22 50 H78" stroke="#c9b48a"/><circle cx="50" cy="50" r="4" fill="#8a5a1e"/></g></svg>'
+  diario:'<svg viewBox="0 0 100 100"><g fill="none" stroke="#5a4632" stroke-width="4" stroke-linecap="round"><circle cx="50" cy="50" r="36" fill="#f7efdb"/><path d="M50 22 L58 50 L50 78 L42 50 Z" fill="#c0392b"/><path d="M22 50 H78" stroke="#c9b48a"/><circle cx="50" cy="50" r="4" fill="#8a5a1e"/></g></svg>',
+  demonio:'<svg viewBox="0 0 100 100"><g fill="none" stroke="#3d0812" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"><path d="M28 34 C14 28 10 14 16 6 C20 18 28 24 36 26 Z" fill="#e8dcc0"/><path d="M72 34 C86 28 90 14 84 6 C80 18 72 24 64 26 Z" fill="#e8dcc0"/><path d="M30 30 L36 16 L44 26 L50 12 L56 26 L64 16 L70 30 Z" fill="#c9a24d"/><ellipse cx="50" cy="52" rx="24" ry="26" fill="#8a2a20"/><circle cx="41" cy="50" r="3.6" fill="#ffb03a" stroke="none"/><circle cx="59" cy="50" r="3.6" fill="#ffb03a" stroke="none"/><path d="M38 68 L44 76 L48 68 M52 68 L56 76 L62 68" fill="#fff3d6"/><path d="M20 92 H80" stroke="#8a5a1e"/></g></svg>'
 };
 var BOOKS = [
   { id:"recruta", title:"Manual do Recruta", color:"#2f7de1", x:320, y:430, pages:[
@@ -8010,11 +8229,12 @@ var BOOKS = [
     { h:"Gladiador Dourado", t:"O <b>mais fraco dos três</b> — e mesmo assim difícil. Ele se esconde atrás de um escudo dourado: golpe de frente quase não entra. Contorna, ou quebra o escudo com o <b>Martelo Solar</b>. A arena tem arqueiros, feras que avançam e um bruto que bate em área." },
     { h:"Rei Dragão e Fúria da Noite", t:"O <b>Rei Dragão</b> guarda o covil nas montanhas em chamas: filhotes cospem fogo, salamandras avançam rápido e o rei sopra fogo em cone. A <b>Fúria da Noite</b>, o leão negro de aura roxa, é o <b>mais forte de todos</b>: some na escuridão, agacha e pula. Contra ela, coragem sem preparo vira estatística." },
     { h:"QTE de boss em slow motion", t:"Alguns ataques especiais dos chefes são marcados: o boss <b>telegrafa</b> (brilha, grita e mostra o aviso) e, se pegar, o tempo entra em <b>slow motion</b>, a câmera aproxima, o som abafa e o jogo manda <b>CLICA! CLICA! CLICA!</b> No PC, clica ou martela <b>{{attackKey}}</b>/<b>{{interactKey}}</b>; no celular, toca na tela ou no botão grande. Gladiador desce a espada gigante e tu segura a lâmina; Rei Dragão solta o sopro e tu empurra de volta; Fúria pula em cima e tu segura as patas. Encheu o medidor: <b>contra-ataque forte</b>, boss atordoado e <b>vulnerável</b> por alguns segundos pro exército bater. Não encheu: golpe cheio e arremesso. Dá pra escapar do telegrafe rolando pra longe, servo continua lutando durante o slow, e no pause dá pra trocar martelar por <b>segurar</b>. Boss com vida baixa deixa o QTE mais tenso." },
+    { h:"E o quarto portal?", t:"Um <b>quarto portal</b> se abriu depois: o do <b>Rei Demônio</b>, sentado no trono de ferro com um machado gigante. São <b>duas salas</b> de legião antes dele. Tem um livro só sobre ele aqui na biblioteca — <b>O Rei no Trono de Ferro</b>. Lê antes de entrar, recruta." },
     { h:"Ninguém cai direto no boss", t:"Toda masmorra tem <b>salas antes do chefe</b>: limpa a sala, a porta do fundo abre, e só na última sala o chefe aparece — com apresentação e tudo. Se a sala estiver pesada, volta pelo portal da entrada e se prepara melhor." }
   ]},
   { id:"forja", title:"A Arte da Forja", color:"#e08a1e", x:800, y:430, pages:[
     { h:"Arma boa se forja", t:"Na <b>Forja de Armas</b> do lobby você transforma ingredientes das masmorras em armas permanentes: espadas, adagas rapidíssimas de crítico, lança de alcance longo, machado que varre, martelo que atordoa e quebra escudo, katana que sangra, lâmina que rouba vida e cajado que turbinha a magia." },
-    { h:"Onde cai cada ingrediente", t:"<b>Arena</b>: Metal Dourado, Essência Solar e Couro de Arena. <b>Covil do Dragão</b>: Escama de Dragão, Núcleo Ígneo e Cristal de Brasa. <b>Fúria da Noite</b>: Garra Lunar, Essência do Vazio e Pelo Sombrio. <b>Ferro</b> cai de barris e monstros de qualquer masmorra, e <b>Fragmento de Alma</b> cai de monstros em geral — guarda esses, que a necromancia pede." },
+    { h:"Onde cai cada ingrediente", t:"<b>Arena</b>: Metal Dourado, Essência Solar e Couro de Arena. <b>Covil do Dragão</b>: Escama de Dragão, Núcleo Ígneo e Cristal de Brasa. <b>Fúria da Noite</b>: Garra Lunar, Essência do Vazio e Pelo Sombrio. <b>Salão do Rei Demônio</b>: Chifre do Rei Demônio e Sangue Real. <b>Ferro</b> cai de barris e monstros de qualquer masmorra, e <b>Fragmento de Alma</b> cai de monstros em geral — guarda esses, que a necromancia pede." },
     { h:"Variantes elementais", t:"Arma ígnea <b>queima</b> o monstro depois do corte; katana e lâmina do vazio fazem <b>sangrar</b>; martelo <b>atordoa</b>; cajado soma dano mágico. Chefes dropam os ingredientes raros em quantidade — a Espada do Rei Dragão, por exemplo, nasce do próprio rei." },
     { h:"Upar arma até +5", t:"Toda arma sobe de <b>+1 até +5</b> na Forja, gastando ouro e materiais das masmorras. As estrelas no card e no HUD mostram o nível. O up aparece de verdade: faísca na lâmina, aura do elemento, arco maior, impacto com mais destroço e número maior; no +4 ela pinga partículas parada, e no <b>+5</b> o Tony ganha aura permanente com ela equipada. Antes de gastar, passa o dedo/mouse no botão <b>Upar</b> ou toca em <b>Ver nível seguinte</b>: o palco demonstra a prévia nos bonecos." },
     { h:"Conselho de ferreiro", t:"Quebra o cenário pelo caminho: caixa, barril e cristal também dropam ingrediente. E se uma arma cair de um monstro, passa por cima pra equipar na hora — a tua antiga cai no chão, caso queira trocar de volta. O nível dela continua salvo na Forja." }
@@ -8054,6 +8274,14 @@ var BOOKS = [
     { h:"Quebre, fuja, recupere", t:"Quebra o cenário sempre: é loot grátis. Se a sala virar um inferno, <b>rola pra longe e volta pelo portal</b> — fugir com o loot é vitória. Morreu com baú cheio? Volta na mesma masmorra, vai direto à sala do baú, recupera e sai." },
     { h:"Se te agarrarem", t:"Bruto levanta pelo pescoço, Golem e Espectro prendem nos braços, Pantera e Fúria imobilizam no chão, Gladiador joga rede e o Rei Dragão prende na garra. Todos <b>telegrafam antes</b>: brilham, gritam e mostram o aviso — <b>rola pra longe</b> ({{dashKey}} no PC, botão ROLAR no celular) que o agarrão erra. Se pegar, <b>martela {{attackKey}} ou {{interactKey}}</b> (no celular, o botão grande pulsante ou tocar na tela) pra encher o medidor de luta antes do tempo acabar, senão vem arremesso ou mordida forte. <b>Servo batendo no agressor enche o medidor junto</b>, e <b>Intimidação equipada quebra o agarrão na hora</b> se tiver mana. Não consegue martelar? No pause, troca pra <b>segurar pra escapar</b>. Depois de escapar, tu fica imune a outro agarrão por uns segundos — usa pra respirar e sair de perto." },
     { h:"Uma ordem sugerida (sem obrigar)", t:"A crônica sugere: <b>Arena</b> primeiro pra forjar a primeira arma de verdade, <b>Covil</b> depois com escudo ou cura na mão, e a <b>Fúria da Noite</b> por último, com servo e katana. Mas o portal não tem trava — se quiser desafiar a noite de espada de treino, a biblioteca registra, não julga." }
+  ]},
+  { id:"demonio", title:"O Rei no Trono de Ferro", color:"#c2182e", x:1280, y:720, pages:[
+    { h:"Um quarto portal se abriu", t:"Depois dos três pesadelos, um <b>quarto portal</b> rasgou o lobby: vermelho sangue, cheiro de ferro quente. Do outro lado fica o <b>Salão do Rei Demônio</b>. Como os outros, <b>não tem trava de nível</b> — mas a crônica avisa sem rodeio: ele foi feito pra ser <b>difícil abaixo do nível 100</b>, <b>não tão fácil acima de 100</b> e só vira passeio perto do <b>150</b>. Impossível pra ninguém: todo golpe dele é telegrafado e dá pra rolar pra fora." },
+    { h:"Duas salas antes do trono", t:"Ninguém cai direto no rei. Primeiro o <b>Salão das Correntes</b>: legionários de ferro negro e um arauto que cospe fogo de longe. Depois a <b>Antecâmara do Trono</b>: um guarda de escudo torre, carniceiros rápidos que avançam de garra e outro arauto — com <b>faixas de lava</b> no chão. Só então a porta abre pro trono. Ele te espera <b>sentado</b>, cabeça baixa, machado gigante plantado do lado. Aí ele levanta. Devagar." },
+    { h:"Ele evolui a cada entrada", t:"O Rei <b>sobe de nível sozinho</b>: <b>cada pessoa que entra</b> no salão dele conta um passinho — time de quatro entrando junto sobe quatro. É coisa pouca por entrada, ele fica mais forte <b>devagar, sem saltos</b>: um tiquinho mais de vida e de dano por nível, até o <b>teto do nível 30</b>. Hoje ele está no <b>nível {{reiNivel}}</b> — o portal e a barra dele mostram o nível antes da luta. Recrutar um rei evoluído custa mais, mas ele também levanta como servo mais forte, na mesma proporção pouca." },
+    { h:"Os poderes do Rei", t:"O machado dele varre um arco enorme em <b>combo avançando</b> — não fica na frente. Quando ergue o machado pro céu, vem a <b>Chuva Infernal</b>: círculos vermelhos no chão marcam onde o céu vai explodir; sai de dentro deles. Se o chão tremer ao redor dele, é a <b>erupção</b>: afasta, porque o anel inteiro explode. E quando ele agacha, vai <b>pular em cima de você</b> — o círculo marca o pouso. Com a vida baixa ele <b>ferve</b>: fica mais rápido e a aura de brasa queima quem encostar. Ele também solta a <b>Rajada do Trono</b>: o círculo claro marca o alcance e o vento <b>empurra você e teus servos pra longe</b> — parede segura, mas o meio da sala vira escorregador. E tem o <b>Avaliar</b>: o olho dele se abre sobre <b>um</b> jogador (em time, quem mais bateu nele) e por <b>30 segundos</b> ele mede o dano direto desse recruta. Fechou a conta, <b>15% do golpe médio medido</b> somam no dano dele por <b>outros 30 segundos</b>, com uma <b>aura poderosa brilhando</b> o tempo todo — apagou a aura, o bônus acabou e ele volta ao dano normal. Teu dano não muda em nenhum momento; e segurar os golpes grandes durante a avaliação é estratégia legítima, porque sem dano mostrado não tem bônus. No meio da luta ele chama <b>legionários</b> duas vezes. O QTE dele é o machado gigante descendo: segura a lâmina no slow motion, igual aos outros chefes — e a mão gigante dele também agarra pelo pescoço, então rola no telegrafe." },
+    { h:"O que cai do salão", t:"A legião dropa <b>Chifre do Rei Demônio</b> e <b>Sangue Real</b> (e Ferro, como sempre). Com eles a Forja faz o <b>Machado do Rei Demônio</b> — varre largo, sangra o alvo e pesa na mão — e a Loja tem a skin <b>Herdeiro do Trono</b>. O próprio rei, ao cair, larga chifre e sangue garantidos, além de uma montanha de ouro e XP." },
+    { h:"Recrutar o Rei", t:"Sim, recruta: morto, o Rei Demônio levanta com <b>Levantar Servo</b> igual aos outros chefes — mas <b>rei cobra caro</b>. Além do custo normal do exército, ele pede <b>mana extra, 6 Fragmentos de Alma e ouro</b>: no nível 50 são <b>+85 de mana, 6 almas e 4.250 de ouro</b>; no 100, <b>+60 de mana, 6 almas e 2.500 de ouro</b>; no 150, <b>+45 de mana, 6 almas e 1.500 de ouro</b>. O preço exato aparece no botão antes de levantar, e se não der pra pagar, nada é cobrado. Como servo ele é uma muralha com machado — mas respeita os mesmos tetos: <b>10 na masmorra, 5 invocáveis no duelo</b>, e morte na masmorra continua sendo pra sempre. Guarda o rei bem, recruta." }
   ]}
 ];
 var fairies = [];
@@ -8197,7 +8425,8 @@ function renderBook(){
       servoKey:keyLabel("servo"),
       mouseLeft:mouseActionLabel(mouseBindings.left).toLowerCase(),
       mouseRight:mouseActionLabel(mouseBindings.right).toLowerCase(),
-      touchSummary:touchLayoutSummary(), playerName:player.name
+      touchSummary:touchLayoutSummary(), playerName:player.name,
+      reiNivel:reiDemonioNivel
     };
     return String(text).replace(/\{\{(\w+)\}\}/g, function(_, key){
       return esc(values[key] || "");
@@ -8531,7 +8760,8 @@ function ambientParticles(dt){
   if (particles.length > particleCap() * 0.7) return;
   if (Math.random() > rate) return;
   var color = scene === "lobby" || scene === "biblioteca" ? "#ffe9a8"
-    : scene === "arena" ? "#e8c98a" : scene === "dragao" ? "#ff7a2e" : "#7a4fd0";
+    : scene === "arena" ? "#e8c98a" : scene === "dragao" ? "#ff7a2e"
+    : scene === "demonio" ? "#ff5a4a" : "#7a4fd0";
   var foc = camFocusWorld();
   particles.push({
     x:clamp(rand(foc.x - 540, foc.x + 540), WALL+20, WW-WALL-20),
@@ -8769,6 +8999,19 @@ function updatePlayer(dt){
   p.lean = (p.lean || 0) + (leanTarget - (p.lean || 0)) * Math.min(1, dt * 10);
   var lagTarget = clamp(-p.vx / Math.max(1, p.speed), -1, 1) * 4.2;
   p.lagX = (p.lagX || 0) + (lagTarget - (p.lagX || 0)) * Math.min(1, dt * 7);
+  /* rajada de vento (Rei Demônio): empurra de verdade por um tempo,
+   * parede/pilar seguram (collideWorld logo abaixo), rolar não cancela */
+  if ((p.ventoT || 0) > 0){
+    p.ventoT -= dt;
+    var ventoK = clamp(p.ventoT / 0.55, 0, 1);
+    p.x += Math.cos(p.ventoDir || 0) * (p.ventoForca || 0) * ventoK * dt;
+    p.y += Math.sin(p.ventoDir || 0) * (p.ventoForca || 0) * ventoK * dt;
+    if (Math.random() < 0.8)
+      particles.push({ x:p.x + rand(-16,16), y:p.y + rand(-20,16),
+        vx:Math.cos(p.ventoDir || 0) * 320, vy:Math.sin(p.ventoDir || 0) * 320,
+        life:0.32, maxLife:0.32, size:rand(2.4,4.6), color:"#e8f4ff",
+        grav:0, glow:true });
+  }
   collideWorld(p);
   /* aura da skin */
   var skin = SKINS[p.skin];
@@ -8823,7 +9066,10 @@ var GRAB_DEFS = {
               windup:0.8, duration:4.3, presses:19, dps:10, finalDmg:44, cd:12, color:"#ff5a2e" },
   furia:    { kind:"imobiliza", warn:"A Fúria vai pular e te imobilizar!",
               caught:"A Fúria da Noite te imobilizou!", range:248, catchRange:72,
-              windup:0.6, duration:4.4, presses:21, dps:12, finalDmg:50, cd:12, color:"#b78cff", lunge:true }
+              windup:0.6, duration:4.4, presses:21, dps:12, finalDmg:50, cd:12, color:"#b78cff", lunge:true },
+  demonio:  { kind:"pescoco", warn:"A mão gigante do Rei vai te levantar pelo pescoço!",
+              caught:"O Rei Demônio te levantou pelo pescoço!", range:210, catchRange:228,
+              windup:0.78, duration:4.4, presses:23, dps:16, finalDmg:85, cd:13, color:"#ff5a3c" }
 };
 function grabDef(e){ return e ? GRAB_DEFS[e.type] : null; }
 function canStartGrab(e, target, d){
@@ -9162,7 +9408,11 @@ var QTE_DEFS = {
   furia:{ kind:"patas", warn:"A Fúria vai pular em cima — segura as patas!",
     caught:"Segura as patas da Fúria e joga ela de lado!",
     range:275, catchRange:295, windup:0.72, duration:3.9, presses:21,
-    failDmg:62, cd:16, color:"#b78cff", anchor:86 }
+    failDmg:62, cd:16, color:"#b78cff", anchor:86 },
+  demonio:{ kind:"machado", warn:"O machado gigante vai descer — segura a lâmina!",
+    caught:"Segura o machado do Rei Demônio com a tua arma!",
+    range:285, catchRange:305, windup:0.9, duration:4.1, presses:24,
+    failDmg:110, cd:16, color:"#ff5a3c", anchor:110 }
 };
 function qteDef(e){ return e && e.boss ? QTE_DEFS[e.type] : null; }
 function canStartQTE(e, target, d){
@@ -9803,6 +10053,7 @@ function updateEnemy(e, dt){
         if (e.hp <= 0){ killEnemy(e); return; } }
     }
   }
+  if (e.type === "demonio") reiAtualizarAvaliacao(e, dt);
   if (e.freezeT > 0){
     if (e.state === "grabWindup" || e.state === "grabLunge" || e.state === "qteWindup") e.state = "chase";
     e.freezeT -= dt; return;
@@ -10532,6 +10783,12 @@ function updateServants(dt){
         }
       }
     }
+    if ((s.ventoT || 0) > 0){
+      s.ventoT -= dt;
+      var ventoKs = clamp(s.ventoT / 0.55, 0, 1);
+      s.x += Math.cos(s.ventoDir || 0) * (s.ventoForca || 0) * ventoKs * dt;
+      s.y += Math.sin(s.ventoDir || 0) * (s.ventoForca || 0) * ventoKs * dt;
+    }
     applyKnock(s, dt);
     collideWorld(s);
     var moved = Math.sqrt(Math.pow(s.x-oldX,2) + Math.pow(s.y-oldY,2));
@@ -10551,8 +10808,159 @@ function bossSummon(e, type, n){
   SFX.roar(); shake = Math.max(shake, 7);
   updateObjective();
 }
+function demonioBlast(e, b){
+  shake = Math.max(shake, 10); SFX.boom();
+  ringFx(b.x, b.y, b.r, "#ff5a3c", 0.5);
+  ringFx(b.x, b.y, b.r * 0.62, "#ffb03a", 0.4);
+  burst(b.x, b.y, "#ff5a3c", 34, 330);
+  burst(b.x, b.y, "#2b2b33", 16, 220);
+  screenFlash("#7c0f1e", 0.16);
+  [player].concat(tropaOculta ? [] : servants).forEach(function(t){
+    if (distXY(b.x, b.y, t.x, t.y) < b.r + t.r){
+      if (t === player) hurtPlayer(b.dmg, b.x, b.y, e);
+      else hurtServant(t, b.dmg, b.x, b.y, e);
+    }
+  });
+}
+/* ---- Rei Demônio: Rajada do Trono + Avaliar (Caio, 2026-12-20) ----
+ * Rajada: vento forte radial telegrafado que EMPURRA jogador e
+ * servos pra longe (campo de vento com duração; parede segura).
+ * Avaliar: ele escolhe UM jogador (quem mais bateu nele até ali;
+ * solo é você), mede por 30s o dano direto desse jogador (servo não
+ * conta), pega 15% do golpe médio medido (teto +45) e soma no dano
+ * dele por 30s — com aura poderosa brilhando o tempo todo — depois
+ * expira e ele volta ao dano normal. O jogador avaliado continua
+ * com o dano dele, sem perder nada. Recarga de 45s depois de expirar
+ * pra não empilhar. Não bater durante a avaliação é estratégia
+ * válida: sem golpe medido, sem bônus. */
+function reiAplicarVento(e, cx, cy, raio){
+  var alvos = [player].concat(tropaOculta ? [] : servants);
+  alvos.forEach(function(t){
+    if (!t || t.dead) return;
+    var dd = distXY(cx, cy, t.x, t.y);
+    if (dd > raio + t.r) return;
+    var dir = Math.atan2(t.y - cy, t.x - cx);
+    var forca = 460 + 620 * clamp(1 - dd / (raio + t.r), 0, 1);
+    t.ventoT = 0.55; t.ventoDir = dir; t.ventoForca = forca;
+    if (t === player) hurtPlayer(16, cx, cy, null);
+    else hurtServant(t, 16, cx, cy, e);
+  });
+}
+function reiRajada(e){
+  var raio = 360;
+  shake = Math.max(shake, 13); SFX.roar(); noiseBurst(0.85, 0.32, 900);
+  effects.push({ kind:"vento", x:e.x, y:e.y, r:raio, t:0.75, maxT:0.75 });
+  ringFx(e.x, e.y, raio, "#e8f4ff", 0.6);
+  ringFx(e.x, e.y, raio * 0.62, "#ffb03a", 0.5);
+  for (var i = 0; i < 64; i++){
+    var a = rand(0, TAU), v = rand(520, 980);
+    particles.push({ x:e.x + Math.cos(a) * rand(30, 90),
+      y:e.y + Math.sin(a) * rand(20, 64),
+      vx:Math.cos(a) * v, vy:Math.sin(a) * v,
+      life:rand(0.3, 0.62), maxLife:0.62, size:rand(2.6, 5.4),
+      color:i % 3 ? "#e8f4ff" : "#ffb03a", grav:0, glow:true });
+  }
+  floater(e.x, e.y - e.r - 34, "RAJADA DO TRONO!", "#e8f4ff", 24);
+  reiAplicarVento(e, e.x, e.y, raio);
+  /* convidados empurram o próprio corpo: o host avisa a rajada */
+  if (typeof window !== "undefined" && window.__onlRajadaRei)
+    window.__onlRajadaRei(e, raio);
+}
+function reiEscolherAlvoAvaliacao(e){
+  var candidatos = [{ token:"local", nome:player ? player.name : "Recruta" }];
+  if (typeof window !== "undefined" && window.__onlJogadoresNaLuta){
+    var lista = window.__onlJogadoresNaLuta();
+    if (Array.isArray(lista) && lista.length) candidatos = lista;
+  }
+  var melhor = candidatos[0], melhorTotal = -1;
+  candidatos.forEach(function(c){
+    var reg = (e.danoPorJogador || {})[c.token];
+    var total = reg ? reg.total : 0;
+    if (total > melhorTotal){ melhorTotal = total; melhor = c; }
+  });
+  return melhor;
+}
+function reiIniciarAvaliacao(e){
+  var alvo = reiEscolherAlvoAvaliacao(e);
+  e.avaliacao = { fase:"avaliando", t:30, alvoToken:alvo.token,
+                  alvoNome:alvo.nome, total:0, golpes:0, bonus:0 };
+  SFX.roar(); shake = Math.max(shake, 8);
+  ringFx(e.x, e.y, 190, "#ffb03a", 0.7);
+  floater(e.x, e.y - e.r - 40, "O REI ESTÁ AVALIANDO " +
+          String(alvo.nome).toUpperCase() + "!", "#ffb03a", 22);
+  toast("O Rei Demônio avalia " + alvo.nome + " por 30s, recruta: " +
+        "15% do golpe médio dele viram dano do Rei por 30s. " +
+        "Segurar o dano agora também é estratégia.", "#ffb03a");
+}
+function reiAtualizarAvaliacao(e, dt){
+  if (e.dead) return;
+  e.rajadaCd = Math.max(0, (e.rajadaCd || 0) - dt);
+  var av = e.avaliacao;
+  if (!av){
+    e.avaliacaoCd = Math.max(0, (e.avaliacaoCd || 0) - dt);
+    return;
+  }
+  av.t -= dt;
+  if (av.fase === "avaliando"){
+    if (Math.random() < 0.5)
+      particles.push({ x:e.x + rand(-e.r, e.r), y:e.y - e.r - rand(6, 30),
+        vx:rand(-18, 18), vy:rand(-64, -30), life:0.5, maxLife:0.5,
+        size:rand(2.6, 4.8), color:"#ffb03a", grav:-24, glow:true });
+    if (av.t > 0) return;
+    var media = av.golpes ? av.total / av.golpes : 0;
+    av.bonus = Math.min(45, Math.round(media * 0.15));
+    if (av.bonus > 0){
+      av.fase = "bonus"; av.t = 30;
+      e.dmg = (e.dmgBase || e.dmg) + av.bonus;
+      SFX.roar(); shake = Math.max(shake, 12);
+      screenFlash("#ffb03a", 0.28);
+      ringFx(e.x, e.y, 260, "#ffb03a", 0.8);
+      burst(e.x, e.y, "#ffb03a", 54, 360);
+      floater(e.x, e.y - e.r - 44,
+        "AVALIAÇÃO FECHADA: +" + av.bonus + " DE DANO POR 30s!",
+        "#ffb03a", 23);
+      toast("O Rei mediu " + av.alvoNome + ": golpe médio de " +
+            Math.round(media) + " em " + av.golpes + " golpe(s). " +
+            "Ele ganhou +" + av.bonus + " de dano por 30s (dano dele: " +
+            e.dmg + "). O dano de " + av.alvoNome + " não mudou.",
+            "#ffb03a");
+    } else {
+      e.avaliacao = null; e.avaliacaoCd = 30;
+      floater(e.x, e.y - e.r - 40, "NÃO MOSTROU DANO… SEM BÔNUS.",
+              "#ffe9a8", 20);
+      toast(av.alvoNome + " não mostrou dano na avaliação, recruta — " +
+            "o Rei não ganhou bônus nenhum.", "#ffe9a8");
+    }
+    return;
+  }
+  if (av.fase === "bonus"){
+    /* aura poderosa o tempo todo enquanto o bônus vive (o desenho
+     * da aura mora em drawMonsterFigure; aqui as brasas sobem) */
+    if (Math.random() < 0.95)
+      particles.push({ x:e.x + rand(-e.r - 14, e.r + 14),
+        y:e.y + rand(6, e.r), vx:rand(-26, 26), vy:rand(-150, -84),
+        life:rand(0.45, 0.9), maxLife:0.9, size:rand(3.4, 7),
+        color:Math.random() < 0.55 ? "#ffb03a" : "#ff5a3c",
+        grav:-34, glow:true });
+    if (av.t > 0) return;
+    e.dmg = e.dmgBase || e.dmg;
+    e.avaliacao = null; e.avaliacaoCd = 45;
+    ringFx(e.x, e.y, 170, "#e8f4ff", 0.55);
+    floater(e.x, e.y - e.r - 40, "O BÔNUS DO REI ACABOU.", "#e8f4ff", 21);
+    toast("A aura apagou, recruta: o bônus de +" + av.bonus +
+          " expirou e o Rei voltou ao dano normal (" + e.dmg + ").",
+          "#e8f4ff");
+  }
+}
 function updateBoss(e, dt, target, d, a, slow){
   var hpFrac = e.hp / e.maxHp;
+  if (e.type === "demonio" && e.blasts && e.blasts.length){
+    e.blasts = e.blasts.filter(function(b){
+      b.t -= dt;
+      if (b.t <= 0){ demonioBlast(e, b); return false; }
+      return true;
+    });
+  }
   var enraged = hpFrac < 0.32;
   var sp = e.speed * slow * (enraged ? 1.28 : 1);
   e.patternCd -= dt;
@@ -10565,6 +10973,41 @@ function updateBoss(e, dt, target, d, a, slow){
         life:0.4, maxLife:0.4, size:rand(2.5,5), color:DUNGEONS[scene].portal, grav:-20, glow:true });
     if (e.stateT <= 0){
       if (e.nextMove === "combo"){ e.state = "combo"; e.stateT = 0; e.comboLeft = enraged ? 4 : 3; }
+      else if (e.nextMove === "dcombo"){ e.state = "dcombo"; e.stateT = 0; e.comboLeft = enraged ? 4 : 3; }
+      else if (e.nextMove === "chuva"){
+        e.state = "recover"; e.stateT = 1.05; e.swingT = 0.45; SFX.roar();
+        var nChuva = enraged ? 13 : 10;
+        e.blasts = e.blasts || [];
+        for (var ci = 0; ci < nChuva; ci++){
+          var ca = rand(0, TAU), cr = ci === 0 ? 0 : rand(90, 430);
+          var bx2 = clamp(player.x + Math.cos(ca) * cr, WALL + 60, WW - WALL - 60);
+          var by2 = clamp(player.y + Math.sin(ca) * cr * 0.72, WALL + 60, WH - WALL - 60);
+          var bt = 0.95 + ci * 0.17;
+          effects.push({ kind:"telegraph", x:bx2, y:by2, r:112, t:bt, maxT:bt, color:"#ff5a3c" });
+          e.blasts.push({ x:bx2, y:by2, r:112, dmg:78, t:bt });
+        }
+        floater(e.x, e.y - e.r - 30, "CHUVA INFERNAL!", "#ff8a7a", 22);
+      }
+      else if (e.nextMove === "erupcao"){
+        e.state = "recover"; e.stateT = 1.0; e.swingT = 0.45; SFX.roar();
+        e.blasts = e.blasts || [];
+        effects.push({ kind:"telegraph", x:e.x, y:e.y, r:252, t:0.95, maxT:0.95, color:"#ff5a3c" });
+        e.blasts.push({ x:e.x, y:e.y, r:252, dmg:88, t:0.95 });
+        floater(e.x, e.y - e.r - 30, "SAI DE PERTO!", "#ff8a7a", 22);
+      }
+      else if (e.nextMove === "salto"){
+        e.state = "dsalto"; e.stateT = 1.15;
+        e.slamX = player.x; e.slamY = player.y; SFX.roar();
+        effects.push({ kind:"telegraph", x:e.slamX, y:e.slamY, r:218, t:1.15, maxT:1.15, color:"#ff5a3c" });
+      }
+      else if (e.nextMove === "rajada"){
+        e.state = "recover"; e.stateT = 0.85; e.swingT = 0.45;
+        reiRajada(e);
+      }
+      else if (e.nextMove === "avaliar"){
+        e.state = "recover"; e.stateT = 0.7; e.swingT = 0.4;
+        reiIniciarAvaliacao(e);
+      }
       else if (e.nextMove === "breath"){ e.state = "breath"; e.stateT = 1.5; e.chargeDir = a; SFX.roar(); }
       else if (e.nextMove === "pounce"){ e.state = "lunge"; e.stateT = 0.4; e.hitDone = false; e.chargeDir = a; e.face = a; }
       else e.state = "chase";
@@ -10652,6 +11095,43 @@ function updateBoss(e, dt, target, d, a, slow){
       ringFx(e.x, e.y, 110, "#7a4fd0", 0.4); shake = Math.max(shake, 8);
     }
     if (e.stateT <= 0){ e.state = "recover"; e.stateT = 0.7; }
+    return;
+  }
+  if (e.state === "dcombo"){
+    e.stateT -= dt;
+    if (e.stateT <= 0 && e.comboLeft > 0){
+      e.comboLeft--; e.stateT = 0.52; e.swingT = 0.3; e.face = a;
+      e.x += Math.cos(a) * 92; e.y += Math.sin(a) * 92;
+      effects.push({ kind:"slash", x:e.x, y:e.y, dir:a, range:196, arc:2.6, color:"#ff5a3c", t:0.24, maxT:0.24 });
+      SFX.swing(); shake = Math.max(shake, 7);
+      if (dist(e, target) < 188) hitTarget(e, target, e.dmg);
+      burst(e.x + Math.cos(a)*110, e.y + Math.sin(a)*110, "#ff5a3c", 18, 280);
+      ringFx(e.x + Math.cos(a)*110, e.y + Math.sin(a)*110, 96, "#7c0f1e", 0.4);
+    }
+    if (e.comboLeft <= 0 && e.stateT <= 0){ e.state = "recover"; e.stateT = 0.95; }
+    return;
+  }
+  if (e.state === "dsalto"){
+    e.stateT -= dt;
+    e.introY = -230 * Math.sin(clamp(1 - e.stateT / 1.15, 0, 1) * Math.PI);
+    e.x += (e.slamX - e.x) * dt * 3.0;
+    e.y += (e.slamY - e.y) * dt * 3.0;
+    if (Math.random() < 0.8) soulParticles(e.x + rand(-50,50), e.y + 30, "#ff5a3c", 1);
+    if (e.stateT <= 0){
+      e.introY = 0; e.state = "recover"; e.stateT = 1.1; e.swingT = 0.4;
+      shake = 20; SFX.boom(); SFX.roar();
+      ringFx(e.x, e.y, 268, "#ff5a3c", 0.7);
+      ringFx(e.x, e.y, 170, "#ffb03a", 0.55);
+      burst(e.x, e.y + 36, "#ff5a3c", 62, 400);
+      burst(e.x, e.y + 36, "#2b2b33", 26, 260);
+      screenFlash("#7c0f1e", 0.36);
+      [player].concat(tropaOculta ? [] : servants).forEach(function(t){
+        if (dist(e, t) < 205){
+          if (t === player) hurtPlayer(105, e.x, e.y, e);
+          else hurtServant(t, 105, e.x, e.y, e);
+        }
+      });
+    }
     return;
   }
   if (e.state === "recover"){
@@ -10776,6 +11256,72 @@ function updateBoss(e, dt, target, d, a, slow){
       e.atkCd = 0.78; e.swingT = 0.22;
       effects.push({ kind:"slash", x:e.x, y:e.y, dir:a, range:112, arc:2.0, color:"#b78cff", t:0.18, maxT:0.18 });
       hitTarget(e, target, e.dmg);
+    }
+  } else if (e.type === "demonio"){
+    if (Math.random() < 0.85)
+      particles.push({ x:e.x+rand(-e.r,e.r), y:e.y+rand(0,e.r), vx:rand(-16,16), vy:rand(-86,-40),
+        life:rand(0.4,0.95), maxLife:0.95, size:rand(3,6.5),
+        color:Math.random() < 0.5 ? "#ff5a3c" : "#ffb03a", grav:-26, glow:true });
+    if (enraged){
+      e.auraTick = (e.auraTick || 0) + dt;
+      if (e.auraTick > 0.85){
+        e.auraTick = 0;
+        ringFx(e.x, e.y, 152, "#c2182e", 0.5);
+        if (dist(e, player) < 152) hurtPlayer(10, e.x, e.y, e);
+        if (!tropaOculta) servants.forEach(function(s){
+          if (dist(e, s) < 152) hurtServant(s, 10, e.x, e.y, e);
+        });
+      }
+    }
+    if ((hpFrac < 0.66 && e.summonStage === 0) || (hpFrac < 0.33 && e.summonStage === 1)){
+      e.summonStage++;
+      floater(e.x, e.y - e.r - 34, "Legião, a mim!", "#ff8a7a", 21);
+      bossSummon(e, "legionario", 2);
+    }
+    if (e.patternCd <= 0){
+      e.patternCd = enraged ? 2.4 : 3.2;
+      if (!e.avaliacao && (e.avaliacaoCd || 0) <= 0){
+        e.state = "windup"; e.stateT = 0.7; e.nextMove = "avaliar";
+        floater(e.x, e.y - e.r - 28, "O olho do Rei se abre…", "#ffb03a", 18);
+        return;
+      }
+      if ((e.rajadaCd || 0) <= 0 && d < 400){
+        e.rajadaCd = enraged ? 9 : 11;
+        e.state = "windup"; e.stateT = 0.65; e.nextMove = "rajada";
+        effects.push({ kind:"telegraph", x:e.x, y:e.y, r:360,
+                       t:0.65, maxT:0.65, color:"#e8f4ff" });
+        floater(e.x, e.y - e.r - 28, "O vento do trono vai empurrar!",
+                "#e8f4ff", 18);
+        return;
+      }
+      if (canStartQTE(e, target, d) && Math.random() < 0.55){
+        startQTEWindup(e); return;
+      }
+      if (canStartGrab(e, target, d) && Math.random() < 0.6){
+        startGrabWindup(e); return;
+      }
+      var rollD = Math.random();
+      if (d < 300 && rollD < 0.34){
+        e.state = "windup"; e.stateT = 0.55; e.nextMove = "dcombo";
+        floater(e.x, e.y - e.r - 28, "!", "#ff8a7a", 28);
+      } else if (rollD < 0.58){
+        e.state = "windup"; e.stateT = 0.7; e.nextMove = "chuva";
+        floater(e.x, e.y - e.r - 28, "Ele ergue o machado pro céu…", "#ff8a7a", 18);
+      } else if (d < 330 && rollD < 0.8){
+        e.state = "windup"; e.stateT = 0.6; e.nextMove = "erupcao";
+        floater(e.x, e.y - e.r - 28, "O chão vai explodir!", "#ff8a7a", 18);
+      } else {
+        e.state = "windup"; e.stateT = 0.5; e.nextMove = "salto";
+        floater(e.x, e.y - e.r - 28, "Ele vai pular em cima de você!", "#ff8a7a", 18);
+      }
+      return;
+    }
+    if (d > e.r + target.r + 30){ e.x += Math.cos(a)*sp*dt; e.y += Math.sin(a)*sp*dt; }
+    else if (e.atkCd <= 0){
+      e.atkCd = 1.15; e.swingT = 0.3;
+      effects.push({ kind:"slash", x:e.x, y:e.y, dir:a, range:196, arc:2.6, color:"#ff5a3c", t:0.22, maxT:0.22 });
+      SFX.swing(); shake = Math.max(shake, 6);
+      if (dist(e, target) < 188) hitTarget(e, target, e.dmg);
     }
   }
 }
@@ -11115,8 +11661,10 @@ function drawStaticBg(key, fn){
 function drawGroundFog(){
   if (qualityLevel < 2) return;
   if (scene === "lobby" || scene === "biblioteca") return;
-  var base = scene === "noite" ? 0.16 : scene === "dragao" ? 0.10 : 0.07;
-  var col = scene === "dragao" ? "255,150,90" : "170,180,220";
+  var base = scene === "noite" ? 0.16 : scene === "demonio" ? 0.15
+           : scene === "dragao" ? 0.10 : 0.07;
+  var col = scene === "dragao" ? "255,150,90"
+          : scene === "demonio" ? "220,70,60" : "170,180,220";
   for (var i = 0; i < 3; i++){
     ctx.fillStyle = "rgba(" + col + "," + (base * (0.6 + i * 0.35)) + ")";
     ell(ctx, cam.x + Math.sin(roomTime * 0.22 + i * 2.1) * 90,
@@ -11514,7 +12062,9 @@ function drawLobby(){
           return;
         }
         var d = DUNGEONS[p.dungeon];
-        var sub = d.danger + (deathChests.some(function(c){ return c.dungeon === p.dungeon; }) ? " · baú lá!" : "");
+        var sub = d.danger + (p.dungeon === "demonio"
+          ? " · Rei Nv " + reiDemonioNivel : "") +
+          (deathChests.some(function(c){ return c.dungeon === p.dungeon; }) ? " · baú lá!" : "");
         drawPortal(p.x, PORTAL_Y, d.portal, p.label, sub, true);
       });
     }, p.x);
@@ -11828,6 +12378,54 @@ function drawDungeonBackdrop(d){
         ctx.fill();
       }
     });
+  } else if (scene === "demonio"){
+    /* vitrais vermelhos + correntes + estandartes do trono */
+    var glowD = ctx.createRadialGradient(WW/2, FLOOR_TOP, 10, WW/2, FLOOR_TOP, 700);
+    glowD.addColorStop(0, "rgba(194,24,46,0.38)"); glowD.addColorStop(1, "rgba(194,24,46,0)");
+    ctx.fillStyle = glowD;
+    ctx.fillRect(Math.max(0, vB.x1), 15, Math.min(WW, vB.x2) - Math.max(0, vB.x1), FLOOR_TOP);
+    [240, 560, WW - 560, WW - 240].forEach(function(wx){
+      if (!onScreenWorld(wx, 60, 130)) return;
+      var x2 = wx + parNear;
+      var vg = ctx.createLinearGradient(0, 8, 0, FLOOR_TOP);
+      vg.addColorStop(0, "#7c0f1e"); vg.addColorStop(0.6, "#a51f2e"); vg.addColorStop(1, "#4a0a14");
+      ctx.fillStyle = vg;
+      ctx.beginPath();
+      ctx.moveTo(x2 - 34, FLOOR_TOP + 2); ctx.lineTo(x2 - 34, 44);
+      ctx.quadraticCurveTo(x2, 2, x2 + 34, 44);
+      ctx.lineTo(x2 + 34, FLOOR_TOP + 2); ctx.closePath(); ctx.fill();
+      ctx.strokeStyle = "#1c1216"; ctx.lineWidth = 4; ctx.stroke();
+      ctx.strokeStyle = "rgba(28,18,22,0.85)"; ctx.lineWidth = 3;
+      ctx.beginPath(); ctx.moveTo(x2, 16); ctx.lineTo(x2, FLOOR_TOP); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(x2 - 34, 64); ctx.lineTo(x2 + 34, 64); ctx.stroke();
+      ctx.fillStyle = "rgba(255,176,58,0.9)";
+      ell(ctx, x2, 44, 8, 11); ctx.fill();
+    });
+    [120, 400, WW - 400, WW - 120].forEach(function(cx2, ci2){
+      if (!onScreenWorld(cx2, 60, 90)) return;
+      var sway = Math.sin(roomTime * 1.3 + ci2 * 1.7) * 5;
+      ctx.strokeStyle = "#3a3a44"; ctx.lineWidth = 3.4; ctx.lineCap = "round";
+      ctx.beginPath(); ctx.moveTo(cx2 + parNear, 12);
+      ctx.quadraticCurveTo(cx2 + parNear + sway, 58, cx2 + parNear + sway * 1.6, 96);
+      ctx.stroke();
+      ctx.fillStyle = "#2b2b33";
+      ell(ctx, cx2 + parNear + sway * 1.6, 102, 7, 9); ctx.fill();
+      ctx.strokeStyle = OUTLINE; ctx.lineWidth = 2.2;
+      ell(ctx, cx2 + parNear + sway * 1.6, 102, 7, 9); ctx.stroke();
+    });
+    [WW/2 - 300, WW/2 + 300].forEach(function(bx3){
+      if (!onScreenWorld(bx3, 60, 110)) return;
+      var bx4 = bx3 + parNear;
+      ctx.fillStyle = "#6e0f1e";
+      poly(ctx, [[bx4-30,14],[bx4+30,14],[bx4+30,110],[bx4,88],[bx4-30,110]]);
+      ctx.fill(); ctx.strokeStyle = OUTLINE; ctx.lineWidth = 2.6; ctx.stroke();
+      ctx.fillStyle = "#e8dcc0";
+      poly(ctx, [[bx4-13,38],[bx4-20,22],[bx4-6,32],[bx4,20],[bx4+6,32],[bx4+20,22],[bx4+13,38],[bx4+8,52],[bx4-8,52]]);
+      ctx.fill(); ctx.stroke();
+      ctx.fillStyle = "#ffb03a";
+      ell(ctx, bx4 - 5, 44, 2.6, 3.2); ctx.fill();
+      ell(ctx, bx4 + 5, 44, 2.6, 3.2); ctx.fill();
+    });
   }
   ctx.restore();
 }
@@ -11972,8 +12570,24 @@ function drawDungeonRoom(){
       ell(ctx, eye[0] + 7, eye[1], 3.2, 3.2); ctx.fill();
     });
   }
+  if (scene === "demonio"){
+    /* brasas subindo no salão */
+    for (var bi = 0; bi < 30; bi++){
+      var bx5 = cam.x - W/2 + hash(bi, roomIdx, 83) * W;
+      var by5 = cam.y + H/2 - ((hash(bi, 3, 89) * H + roomTime * (26 + hash(bi, 5, 97) * 34)) % H);
+      ctx.globalAlpha = 0.35 + hash(bi, 7, 101) * 0.45;
+      ctx.fillStyle = bi % 3 ? "#ff5a3c" : "#ffb03a";
+      ell(ctx, bx5 + Math.sin(roomTime * 2 + bi) * 8, by5, 2.3, 2.3); ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+    /* trono de ferro na sala do chefe (fica lá depois que ele levanta) */
+    if (roomIdx === DUNGEONS.demonio.rooms.length - 1)
+      addSceneProp(330 + 26, function(){
+        withProj(WW/2, 330, function(){ drawThrone(WW/2, 330); });
+      }, WW/2);
+  }
   [[130,260],[1598,260],[130,820],[1598,820]].forEach(function(tp){
-    var tc = scene === "noite" ? "#b78cff" : "#ffb03a";
+    var tc = scene === "noite" ? "#b78cff" : scene === "demonio" ? "#ff5a3c" : "#ffb03a";
     addSceneProp(tp[1] + 24, function(){
       withProj(tp[0], tp[1], function(){ drawTorch(tp[0], tp[1], tc); }); }, tp[0]);
   });
@@ -12038,6 +12652,87 @@ function drawDungeonRoom(){
   pillars.forEach(function(p){
     addSceneProp(p.y + 30, function(){
       withProj(p.x, p.y, function(){ drawPillar(p.x, p.y, d); }); }, p.x);
+  });
+}
+function drawThrone(x, y){
+  /* trono de ferro negro e osso, tapete de sangue, braseiros dos lados */
+  ctx.fillStyle = "rgba(0,0,0,0.42)"; ell(ctx, x, y + 44, 118, 26); ctx.fill();
+  /* degraus */
+  quadPts([[x-104,y+34],[x+104,y+34],[x+118,y+52],[x-118,y+52]], "#3a2a30", OUTLINE, 2.8);
+  quadPts([[x-86,y+18],[x+86,y+18],[x+98,y+36],[x-98,y+36]], "#4a343c", OUTLINE, 2.8);
+  /* espaldar alto com chifres */
+  var bgT = ctx.createLinearGradient(x - 70, y - 190, x + 70, y + 20);
+  bgT.addColorStop(0, "#2b2b33"); bgT.addColorStop(1, "#141418");
+  ctx.fillStyle = bgT;
+  ctx.beginPath();
+  ctx.moveTo(x - 66, y + 22);
+  ctx.lineTo(x - 66, y - 128);
+  ctx.quadraticCurveTo(x - 66, y - 168, x - 30, y - 176);
+  ctx.lineTo(x - 14, y - 150); ctx.lineTo(x, y - 196); ctx.lineTo(x + 14, y - 150);
+  ctx.lineTo(x + 30, y - 176);
+  ctx.quadraticCurveTo(x + 66, y - 168, x + 66, y - 128);
+  ctx.lineTo(x + 66, y + 22);
+  ctx.closePath(); ctx.fill();
+  ctx.strokeStyle = OUTLINE; ctx.lineWidth = 3.6; ctx.stroke();
+  /* chifres de osso no topo */
+  [-1, 1].forEach(function(side){
+    ctx.fillStyle = "#e8dcc0"; ctx.strokeStyle = OUTLINE; ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(x + side * 52, y - 150);
+    ctx.quadraticCurveTo(x + side * 104, y - 176, x + side * 112, y - 226);
+    ctx.quadraticCurveTo(x + side * 82, y - 186, x + side * 62, y - 128);
+    ctx.closePath(); ctx.fill(); ctx.stroke();
+  });
+  /* almofada de veludo sangue + caveira de ouro velho */
+  ctx.fillStyle = "#6e0f1e";
+  rr(ctx, x - 46, y - 128, 92, 118, 14); ctx.fill();
+  ctx.strokeStyle = "#3d0812"; ctx.lineWidth = 3;
+  rr(ctx, x - 46, y - 128, 92, 118, 14); ctx.stroke();
+  ctx.strokeStyle = "rgba(255,138,122,0.35)"; ctx.lineWidth = 2.2;
+  rr(ctx, x - 36, y - 118, 72, 98, 10); ctx.stroke();
+  ctx.fillStyle = "#c9a24d";
+  ell(ctx, x, y - 148, 17, 19); ctx.fill();
+  ctx.strokeStyle = OUTLINE; ctx.lineWidth = 3; ell(ctx, x, y - 148, 17, 19); ctx.stroke();
+  ctx.fillStyle = "#1a0d08";
+  ell(ctx, x - 7, y - 150, 4.6, 5.6); ctx.fill();
+  ell(ctx, x + 7, y - 150, 4.6, 5.6); ctx.fill();
+  ctx.fillStyle = "#ff5a3c";
+  ell(ctx, x - 7, y - 149, 2, 2.4); ctx.fill();
+  ell(ctx, x + 7, y - 149, 2, 2.4); ctx.fill();
+  /* assento + braços com garras */
+  ctx.fillStyle = "#7c0f1e";
+  rr(ctx, x - 58, y - 16, 116, 34, 10); ctx.fill();
+  ctx.strokeStyle = OUTLINE; ctx.lineWidth = 3.2; rr(ctx, x - 58, y - 16, 116, 34, 10); ctx.stroke();
+  [-1, 1].forEach(function(side){
+    ctx.fillStyle = "#23232b";
+    rr(ctx, x + side * 74 - 15, y - 52, 30, 74, 9); ctx.fill();
+    ctx.strokeStyle = OUTLINE; ctx.lineWidth = 3.2;
+    rr(ctx, x + side * 74 - 15, y - 52, 30, 74, 9); ctx.stroke();
+    ctx.fillStyle = "#e8dcc0";
+    [-8, 0, 8].forEach(function(off){
+      poly(ctx, [[x + side*74 + off - 4, y - 50],
+                 [x + side*74 + off, y - 68],
+                 [x + side*74 + off + 4, y - 50]]);
+      ctx.fill(); ctx.stroke();
+    });
+  });
+  /* braseiros */
+  [-150, 150].forEach(function(off){
+    var bx6 = x + off, by6 = y + 18;
+    ctx.fillStyle = "rgba(0,0,0,0.38)"; ell(ctx, bx6, by6 + 26, 34, 10); ctx.fill();
+    ctx.strokeStyle = "#1c1c22"; ctx.lineWidth = 7; ctx.lineCap = "round";
+    ctx.beginPath(); ctx.moveTo(bx6, by6 + 4); ctx.lineTo(bx6, by6 + 24); ctx.stroke();
+    ctx.fillStyle = "#2b2b33";
+    ctx.beginPath();
+    ctx.moveTo(bx6 - 30, by6 - 8); ctx.quadraticCurveTo(bx6, by6 + 16, bx6 + 30, by6 - 8);
+    ctx.closePath(); ctx.fill();
+    ctx.strokeStyle = OUTLINE; ctx.lineWidth = 3; ctx.stroke();
+    var fg2 = ctx.createRadialGradient(bx6, by6 - 16, 2, bx6, by6 - 16, 34);
+    fg2.addColorStop(0, "#fff3c4"); fg2.addColorStop(0.45, "#ff7a2e"); fg2.addColorStop(1, "rgba(124,15,30,0)");
+    ctx.fillStyle = fg2;
+    ell(ctx, bx6, by6 - 18 - Math.sin(roomTime * 6 + off) * 3, 24, 30); ctx.fill();
+    ctx.fillStyle = "#ffb03a";
+    ell(ctx, bx6 + Math.sin(roomTime * 9 + off) * 4, by6 - 26, 9, 15); ctx.fill();
   });
 }
 function drawPillar(x, y, d){
@@ -12137,6 +12832,7 @@ function drawBarrel(b){
 }
 function propAccent(){
   return scene === "arena" ? "#ffd23e" : scene === "dragao" ? "#ff7a2e"
+       : scene === "demonio" ? "#ff5a4a"
        : scene === "noite" ? "#b78cff" : "#8fe3ff";
 }
 function drawProp(b){
@@ -13097,7 +13793,7 @@ function drawMonsterFigure(c, e, servant){
   /* marcha própria: squash & stretch, agachamento antes do bote, esticada no avanço */
   var quad = (e.type === "fera" || e.type === "lobo" || e.type === "pantera" || e.type === "furia");
   var flyer = (e.type === "morcego" || e.type === "espectro" || e.type === "drake" || e.type === "dragao");
-  var heavy = (e.type === "bruto" || e.type === "golem" || e.type === "gladiador");
+  var heavy = (e.type === "bruto" || e.type === "golem" || e.type === "gladiador" || e.type === "guarda" || e.type === "demonio");
   var sq = 0;
   if (e.state === "windup") sq = quad ? -0.13 : -0.07;
   else if (e.state === "lunge" || e.state === "charge") sq = 0.1;
@@ -13538,6 +14234,321 @@ function drawMonsterFigure(c, e, servant){
       c.fillText("!", 0, -72);
     }
   }
+
+  else if (t === "legionario" || t === "arauto" || t === "carniceiro" || t === "guarda"){
+    var stepL = Math.sin(e.walk) * 6;
+    var crouch = t === "carniceiro" ? 7 : 0;
+    /* pernas */
+    c.strokeStyle = F("#241a20"); c.lineWidth = t === "guarda" ? 11 : 8; c.lineCap = "round";
+    c.beginPath(); c.moveTo(-6, 12); c.lineTo(-6 + stepL*0.5, 24); c.stroke();
+    c.beginPath(); c.moveTo(6, 12); c.lineTo(6 - stepL*0.5, 24); c.stroke();
+    if (t === "arauto"){
+      /* manto vermelho escuro */
+      var mg2 = c.createLinearGradient(-16, -14, 16, 18);
+      mg2.addColorStop(0, F("#7c0f1e")); mg2.addColorStop(1, F("#3d0812"));
+      c.fillStyle = mg2;
+      c.beginPath();
+      c.moveTo(-16, 17); c.quadraticCurveTo(-18, -12, -9, -15);
+      c.lineTo(9, -15); c.quadraticCurveTo(18, -12, 16, 17);
+      c.quadraticCurveTo(0, 21, -16, 17); c.closePath(); c.fill();
+      c.strokeStyle = OUTLINE; c.lineWidth = 3; c.stroke();
+      c.fillStyle = F("#e8b84b"); ell(c, 0, -8, 4.5, 5.5); c.fill();
+      c.strokeStyle = OUTLINE; c.lineWidth = 2.2; ell(c, 0, -8, 4.5, 5.5); c.stroke();
+    } else {
+      /* armadura de ferro negro */
+      var ag2 = c.createLinearGradient(-16, -16, 16, 16);
+      ag2.addColorStop(0, F(t === "carniceiro" ? "#5e1420" : "#3a3a44"));
+      ag2.addColorStop(1, F("#1c1c22"));
+      c.fillStyle = ag2;
+      var bw = t === "guarda" ? 19 : 15;
+      c.beginPath();
+      c.moveTo(-bw, 15); c.quadraticCurveTo(-bw - 2, -12 + crouch, -10, -15 + crouch);
+      c.lineTo(10, -15 + crouch); c.quadraticCurveTo(bw + 2, -12 + crouch, bw, 15);
+      c.quadraticCurveTo(0, 19, -bw, 15); c.closePath(); c.fill();
+      c.strokeStyle = OUTLINE; c.lineWidth = 3; c.stroke();
+      c.strokeStyle = F("#c2182e"); c.lineWidth = 3;
+      c.beginPath(); c.moveTo(-bw + 3, 2); c.lineTo(bw - 3, 2); c.stroke();
+      c.fillStyle = F("#c9a24d"); ell(c, 0, -8 + crouch, 4, 4); c.fill();
+    }
+    /* cabeça */
+    var hy = -26 + crouch;
+    c.fillStyle = F(t === "carniceiro" ? "#a51f12" : "#8a2a20");
+    ell(c, 0, hy, 14, 14.5); c.fill();
+    c.strokeStyle = OUTLINE; c.lineWidth = 3; ell(c, 0, hy, 14, 14.5); c.stroke();
+    if (t === "legionario" || t === "guarda"){
+      /* elmo de ferro com chifres de osso */
+      c.fillStyle = F("#2b2b33");
+      c.beginPath(); c.arc(0, hy - 3, 15, Math.PI, 0); c.closePath(); c.fill();
+      c.strokeStyle = OUTLINE; c.lineWidth = 2.8; c.stroke();
+      c.fillStyle = F("#e8dcc0");
+      poly(c, [[-14,hy-8],[-24,hy-22],[-10,hy-14]]); c.fill(); c.stroke();
+      poly(c, [[14,hy-8],[24,hy-22],[10,hy-14]]); c.fill(); c.stroke();
+      c.fillStyle = F("#c2182e"); rr(c, -3, hy - 22, 6, 12, 3); c.fill(); c.stroke();
+    } else if (t === "arauto"){
+      c.fillStyle = F("#3d0812");
+      poly(c, [[-16,hy-2],[0,hy-32],[16,hy-2],[9,hy-8],[-9,hy-8]]); c.fill();
+      c.strokeStyle = OUTLINE; c.lineWidth = 2.8; c.stroke();
+      c.fillStyle = F("#ffb03a"); ell(c, 0, hy - 18, 4, 5.5); c.fill();
+    } else {
+      /* carniceiro: chifrinhos + presas */
+      c.fillStyle = F("#e8dcc0");
+      poly(c, [[-11,hy-9],[-17,hy-22],[-5,hy-13]]); c.fill();
+      c.strokeStyle = OUTLINE; c.lineWidth = 2.4; c.stroke();
+      poly(c, [[11,hy-9],[17,hy-22],[5,hy-13]]); c.fill(); c.stroke();
+      c.fillStyle = "#fff3d6";
+      poly(c, [[-6,hy+8],[-3,hy+8],[-4.5,hy+14]]); c.fill();
+      poly(c, [[3,hy+8],[6,hy+8],[4.5,hy+14]]); c.fill();
+    }
+    angryEyes(c, 0, hy + 2, 6, 3.4, "#ffb03a");
+    c.strokeStyle = OUTLINE; c.lineWidth = 2.6; c.lineCap = "round";
+    c.beginPath(); c.moveTo(-4.5, hy + 11); c.lineTo(4.5, hy + 10); c.stroke();
+    /* arma / garras / escudo */
+    if (t === "guarda"){
+      c.fillStyle = F("#2b2b33"); rr(c, -30, -18, 22, 38, 6); c.fill();
+      c.strokeStyle = OUTLINE; c.lineWidth = 3; rr(c, -30, -18, 22, 38, 6); c.stroke();
+      c.strokeStyle = F("#c2182e"); c.lineWidth = 3.4;
+      c.beginPath(); c.moveTo(-19, -14); c.lineTo(-19, 16); c.stroke();
+      c.fillStyle = F("#c9a24d"); ell(c, -19, 1, 5, 5); c.fill();
+    }
+    c.save(); c.translate(16, -4 + crouch);
+    var waL = e.swingT > 0 ? -2 + (1 - e.swingT/0.24) * 2.7 : 0.7;
+    c.rotate(waL);
+    if (t === "arauto") drawWeaponShape(c, { kind:"cajado", color:"#ffb03a" }, 36);
+    else if (t === "carniceiro"){
+      c.strokeStyle = "#e8dcc0"; c.lineWidth = 3.6; c.lineCap = "round";
+      [-7, 0, 7].forEach(function(off){
+        c.beginPath(); c.moveTo(0, off * 0.4);
+        c.quadraticCurveTo(16, off, 26, off * 1.5 + 5); c.stroke();
+      });
+    }
+    else drawWeaponShape(c, { kind:"espada", color:"#d8c9a8" }, t === "guarda" ? 38 : 33);
+    c.restore();
+    if (e.state === "windup"){
+      c.fillStyle = "#ff8a7a"; c.font = "26px 'Luckiest Guy', serif"; c.textAlign = "center";
+      c.fillText("!", 0, -58);
+    }
+  }
+  else if (t === "demonio"){
+    var seated = clamp(e.seated || 0, 0, 1);
+    var dropY = seated * 11;               /* corpo afunda no trono */
+    var headDrop = seated * 7;             /* cabeça baixa sentado */
+    var breathe = Math.sin(e.t * 1.6) * 1.1;
+    /* aura de brasa */
+    var auraD = c.createRadialGradient(0, -8, 8, 0, -8, 62);
+    auraD.addColorStop(0, "rgba(194,24,46,0.42)"); auraD.addColorStop(1, "rgba(194,24,46,0)");
+    c.fillStyle = auraD; ell(c, 0, -8, 62, 62); c.fill();
+    /* AVALIAR com bônus vivo: aura poderosa brilhando o tempo todo,
+     * visível pra todos; apaga junto com a expiração dos 30s */
+    if (e.avaliacao && e.avaliacao.fase === "bonus"){
+      var pulsoAura = 1 + Math.sin(e.t * 7) * 0.14;
+      var auraB = c.createRadialGradient(0, -10, 10, 0, -10, 96 * pulsoAura);
+      auraB.addColorStop(0, "rgba(255,233,168,0.75)");
+      auraB.addColorStop(0.45, "rgba(255,176,58,0.5)");
+      auraB.addColorStop(0.78, "rgba(255,90,46,0.28)");
+      auraB.addColorStop(1, "rgba(255,90,46,0)");
+      c.fillStyle = auraB; ell(c, 0, -10, 96 * pulsoAura, 96 * pulsoAura); c.fill();
+      for (var fi2 = 0; fi2 < 9; fi2++){
+        var fa2 = fi2 * TAU / 9 + Math.sin(e.t * 3.1 + fi2) * 0.16;
+        var fx2 = Math.cos(fa2) * 44, fy2 = 16 + Math.sin(fa2) * 12;
+        var fh2 = 34 + Math.sin(e.t * 9 + fi2 * 1.7) * 12;
+        c.fillStyle = fi2 % 2 ? "rgba(255,176,58,0.85)" : "rgba(255,90,46,0.85)";
+        c.beginPath();
+        c.moveTo(fx2 - 8, fy2);
+        c.quadraticCurveTo(fx2, fy2 - fh2, fx2 + 8, fy2);
+        c.quadraticCurveTo(fx2, fy2 - fh2 * 0.34, fx2 - 8, fy2);
+        c.fill();
+      }
+      c.strokeStyle = "rgba(255,233,168,0.9)"; c.lineWidth = 3;
+      ell(c, 0, 20, 58 * pulsoAura, 20 * pulsoAura); c.stroke();
+    }
+    /* asas membranosas */
+    [-1, 1].forEach(function(side){
+      var flap = Math.sin(e.t * 2.4 + (side > 0 ? 0.4 : 0)) * 4 * (1 - seated * 0.7);
+      c.fillStyle = F("#4a0f18"); c.strokeStyle = OUTLINE; c.lineWidth = 2.8;
+      c.beginPath();
+      c.moveTo(side * 10, -22 + dropY);
+      c.quadraticCurveTo(side * 44, -46 + flap + dropY, side * 52, -16 + flap + dropY);
+      c.quadraticCurveTo(side * 40, -20 + dropY, side * 38, -2 + dropY);
+      c.quadraticCurveTo(side * 28, -8 + dropY, side * 24, 6 + dropY);
+      c.quadraticCurveTo(side * 16, -4 + dropY, side * 10, 2 + dropY);
+      c.closePath(); c.fill(); c.stroke();
+      c.strokeStyle = F("#7c0f1e"); c.lineWidth = 2.2;
+      c.beginPath(); c.moveTo(side * 11, -20 + dropY);
+      c.quadraticCurveTo(side * 34, -34 + flap + dropY, side * 50, -17 + flap + dropY);
+      c.stroke();
+    });
+    /* capa */
+    c.fillStyle = F("#5e0a16");
+    c.beginPath();
+    c.moveTo(-17, -24 + dropY);
+    c.quadraticCurveTo(-26, 6 + dropY, -20, 26);
+    c.quadraticCurveTo(0, 20, 20, 26);
+    c.quadraticCurveTo(26, 6 + dropY, 17, -24 + dropY);
+    c.quadraticCurveTo(0, -30 + dropY, -17, -24 + dropY);
+    c.closePath(); c.fill();
+    c.strokeStyle = OUTLINE; c.lineWidth = 2.8; c.stroke();
+    /* pernas: sentado = dobradas pra frente; em pé = passo pesado */
+    var stepD = Math.sin(e.walk) * 6 * (1 - seated);
+    c.strokeStyle = F("#2b1418"); c.lineWidth = 11; c.lineCap = "round";
+    c.beginPath();
+    c.moveTo(-8, 8 + dropY);
+    c.lineTo(-13 - seated * 5, 15 + seated * 3);
+    c.lineTo(-13 - seated * 4 + stepD * 0.5, 25);
+    c.stroke();
+    c.beginPath();
+    c.moveTo(8, 8 + dropY);
+    c.lineTo(13 + seated * 5, 15 + seated * 3);
+    c.lineTo(13 + seated * 4 - stepD * 0.5, 25);
+    c.stroke();
+    /* botas de ferro */
+    c.fillStyle = F("#1c1c22");
+    ell(c, -13 - seated * 4 + stepD * 0.5, 26, 8, 4.6); c.fill();
+    ell(c, 13 + seated * 4 - stepD * 0.5, 26, 8, 4.6); c.fill();
+    /* torso: armadura de ferro negro com peito de brasa */
+    var tg = c.createLinearGradient(-20, -28, 20, 16);
+    tg.addColorStop(0, F("#3a3a44")); tg.addColorStop(0.55, F("#23232b")); tg.addColorStop(1, F("#141418"));
+    c.fillStyle = tg;
+    c.beginPath();
+    c.moveTo(-19, 13 + dropY);
+    c.quadraticCurveTo(-23, -16 + dropY + breathe * 0.4, -13, -25 + dropY);
+    c.lineTo(13, -25 + dropY);
+    c.quadraticCurveTo(23, -16 + dropY + breathe * 0.4, 19, 13 + dropY);
+    c.quadraticCurveTo(0, 19 + dropY, -19, 13 + dropY);
+    c.closePath(); c.fill();
+    c.strokeStyle = OUTLINE; c.lineWidth = 3.2; c.stroke();
+    /* ombreiras com espinhos */
+    [-1, 1].forEach(function(side){
+      c.fillStyle = F("#2b2b33");
+      ell(c, side * 19, -22 + dropY, 10.5, 8.5); c.fill();
+      c.strokeStyle = OUTLINE; c.lineWidth = 2.8;
+      ell(c, side * 19, -22 + dropY, 10.5, 8.5); c.stroke();
+      c.fillStyle = F("#e8dcc0");
+      poly(c, [[side*24,-27+dropY],[side*31,-38+dropY],[side*17,-30+dropY]]);
+      c.fill(); c.stroke();
+    });
+    /* núcleo de brasa no peito + faixas de sangue */
+    var coreG = c.createRadialGradient(0, -10 + dropY, 1, 0, -10 + dropY, 10);
+    coreG.addColorStop(0, "#fff3c4"); coreG.addColorStop(0.45, "#ff7a2e"); coreG.addColorStop(1, "#c2182e");
+    c.fillStyle = flash ? "#ffffff" : coreG;
+    ell(c, 0, -10 + dropY, 6.5 + Math.sin(e.t * 5) * 0.8, 8); c.fill();
+    c.strokeStyle = OUTLINE; c.lineWidth = 2.4;
+    ell(c, 0, -10 + dropY, 6.5, 8); c.stroke();
+    c.strokeStyle = F("#c2182e"); c.lineWidth = 3.4; c.lineCap = "round";
+    c.beginPath(); c.moveTo(-16, 4 + dropY); c.lineTo(16, 4 + dropY); c.stroke();
+    c.fillStyle = F("#c9a24d"); rr(c, -5, 0 + dropY, 10, 8, 2.5); c.fill();
+    c.strokeStyle = OUTLINE; c.lineWidth = 2.2; rr(c, -5, 0 + dropY, 10, 8, 2.5); c.stroke();
+    /* braço esquerdo: descansando no braço do trono / solto */
+    c.strokeStyle = F("#7c1d16"); c.lineWidth = 10; c.lineCap = "round";
+    c.beginPath();
+    c.moveTo(-19, -18 + dropY);
+    c.quadraticCurveTo(-28, -4 + dropY, -26 - seated * 4, 6 + seated * 4);
+    c.stroke();
+    c.fillStyle = F("#8a2a20");
+    ell(c, -26 - seated * 4, 8 + seated * 4, 6.4, 5.6); c.fill();
+    c.strokeStyle = OUTLINE; c.lineWidth = 2.4;
+    ell(c, -26 - seated * 4, 8 + seated * 4, 6.4, 5.6); c.stroke();
+    /* cabeça */
+    var hyD = -38 + dropY + headDrop + breathe * 0.5;
+    /* chifres enormes curvos de osso */
+    [-1, 1].forEach(function(side){
+      c.fillStyle = F("#e8dcc0"); c.strokeStyle = OUTLINE; c.lineWidth = 2.8;
+      c.beginPath();
+      c.moveTo(side * 9, hyD - 9);
+      c.quadraticCurveTo(side * 30, hyD - 20, side * 33, hyD - 40);
+      c.quadraticCurveTo(side * 24, hyD - 24, side * 15, hyD - 4);
+      c.closePath(); c.fill(); c.stroke();
+      c.strokeStyle = "rgba(90,70,40,0.55)"; c.lineWidth = 2;
+      c.beginPath();
+      c.moveTo(side * 17, hyD - 13);
+      c.quadraticCurveTo(side * 25, hyD - 20, side * 28, hyD - 30);
+      c.stroke();
+    });
+    c.fillStyle = F("#8a2a20");
+    ell(c, 0, hyD, 15.5, 16.5); c.fill();
+    c.strokeStyle = OUTLINE; c.lineWidth = 3.2; ell(c, 0, hyD, 15.5, 16.5); c.stroke();
+    /* mandíbula + presas */
+    c.fillStyle = F("#6e1f16");
+    c.beginPath();
+    c.moveTo(-11, hyD + 7); c.quadraticCurveTo(0, hyD + 19, 11, hyD + 7);
+    c.quadraticCurveTo(0, hyD + 12, -11, hyD + 7); c.closePath(); c.fill();
+    c.fillStyle = "#fff3d6";
+    poly(c, [[-8,hyD+10],[-4.5,hyD+10],[-6.2,hyD+17]]); c.fill();
+    poly(c, [[4.5,hyD+10],[8,hyD+10],[6.2,hyD+17]]); c.fill();
+    /* coroa de ouro velho */
+    c.fillStyle = F("#c9a24d"); c.strokeStyle = OUTLINE; c.lineWidth = 2.6;
+    poly(c, [[-13,hyD-11],[-13,hyD-24],[-7,hyD-16],[-3.5,hyD-27],[0,hyD-17],
+             [3.5,hyD-27],[7,hyD-16],[13,hyD-24],[13,hyD-11]]);
+    c.fill(); c.stroke();
+    c.fillStyle = F("#c2182e"); ell(c, 0, hyD - 13.5, 3.4, 3.4); c.fill();
+    /* olhos de brasa (sentado: semicerrados) */
+    [-6.5, 6.5].forEach(function(off){
+      var eyeOpen = 1 - seated * 0.55;
+      c.fillStyle = "#1a0d08"; ell(c, off, hyD + 1, 4.6, 4.2 * eyeOpen + 0.8); c.fill();
+      c.fillStyle = flash ? "#ffffff" : "#ffb03a";
+      ell(c, off, hyD + 1.4, 2.7, 3 * eyeOpen + 0.5); c.fill();
+      c.fillStyle = "#fff3c4"; ell(c, off - 0.8, hyD + 0.2, 1.1, 1.1); c.fill();
+      c.strokeStyle = OUTLINE; c.lineWidth = 3.2; c.lineCap = "round";
+      c.beginPath();
+      c.moveTo(off - 6, hyD - 6.5 + (off < 0 ? 0 : 3));
+      c.lineTo(off + 6, hyD - 6.5 + (off < 0 ? 3 : 0));
+      c.stroke();
+    });
+    /* braço direito + machado gigante de duas lâminas */
+    var axeSwing = e.swingT > 0 ? -2.3 + (1 - e.swingT / 0.3) * 3.1 : null;
+    var handX = 24 + seated * 10, handY = -8 + dropY + seated * 12;
+    if (axeSwing !== null){ handX = 22; handY = -14 + dropY; }
+    c.strokeStyle = F("#7c1d16"); c.lineWidth = 10.5; c.lineCap = "round";
+    c.beginPath();
+    c.moveTo(19, -18 + dropY);
+    c.quadraticCurveTo(28, -12 + dropY, handX, handY);
+    c.stroke();
+    c.save();
+    c.translate(handX, handY);
+    /* sentado: machado plantado vertical ao lado; em pé: no ombro/golpe */
+    var axeA = axeSwing !== null ? axeSwing
+      : seated > 0.5 ? -1.52
+      : -0.55 + Math.sin(e.t * 1.8) * 0.07 + seated * -0.9;
+    c.rotate(axeA);
+    /* cabo longo */
+    c.strokeStyle = OUTLINE; c.lineWidth = 8.5; c.lineCap = "round";
+    c.beginPath(); c.moveTo(-16, 0); c.lineTo(46, 0); c.stroke();
+    c.strokeStyle = F("#4a2c1a"); c.lineWidth = 5.5;
+    c.beginPath(); c.moveTo(-16, 0); c.lineTo(46, 0); c.stroke();
+    c.strokeStyle = F("#c9a24d"); c.lineWidth = 3;
+    [2, 12, 22].forEach(function(off){
+      c.beginPath(); c.moveTo(off, -3.4); c.lineTo(off, 3.4); c.stroke();
+    });
+    /* cabeça dupla de ferro negro, fio de brasa */
+    [-1, 1].forEach(function(side){
+      c.fillStyle = F("#2b2b33"); c.strokeStyle = OUTLINE; c.lineWidth = 3;
+      c.beginPath();
+      c.moveTo(38, side * 3);
+      c.quadraticCurveTo(58, side * 26, 72, side * 30);
+      c.quadraticCurveTo(66, side * 8, 52, side * 1);
+      c.closePath(); c.fill(); c.stroke();
+      c.strokeStyle = flash ? "#ffffff" : "#ff5a3c"; c.lineWidth = 3.4;
+      c.beginPath();
+      c.moveTo(57, side * 24);
+      c.quadraticCurveTo(68, side * 28, 71, side * 29);
+      c.stroke();
+    });
+    c.fillStyle = F("#c2182e"); ell(c, 44, 0, 5.5, 5.5); c.fill();
+    c.strokeStyle = OUTLINE; c.lineWidth = 2.4; ell(c, 44, 0, 5.5, 5.5); c.stroke();
+    /* ponta no topo */
+    c.fillStyle = F("#e8dcc0");
+    poly(c, [[46,-4],[62,0],[46,4]]); c.fill();
+    c.strokeStyle = OUTLINE; c.lineWidth = 2.4; c.stroke();
+    c.restore();
+    /* mão sobre o cabo */
+    c.fillStyle = F("#8a2a20");
+    ell(c, handX, handY, 6.6, 5.8); c.fill();
+    c.strokeStyle = OUTLINE; c.lineWidth = 2.4;
+    ell(c, handX, handY, 6.6, 5.8); c.stroke();
+    if (e.state === "windup"){
+      c.fillStyle = "#ff8a7a"; c.font = "34px 'Luckiest Guy', serif"; c.textAlign = "center";
+      c.fillText("!", 0, -86 + dropY);
+    }
+  }
   /* congelado / atordoado */
   if (e.freezeT > 0){
     c.fillStyle = "rgba(143,227,255,0.4)"; ell(c, 0, -8, 30, 36); c.fill();
@@ -13631,6 +14642,33 @@ function drawQTEOverlay(){
         p.x + Math.cos(p.face) * 34 + cl * 14, p.y - 26 + cl * 18);
       ctx.stroke();
     }
+  } else if (def.kind === "machado"){
+    /* machado gigante de duas lâminas descendo sobre o Tony */
+    var topX2 = e.x + Math.cos(p.face) * 30, topY2 = e.y - 250;
+    var tipX2 = mx, tipY2 = my - 46 + (1 - meter) * 26;
+    ctx.strokeStyle = INK; ctx.lineWidth = 21; ctx.lineCap = "round";
+    ctx.beginPath(); ctx.moveTo(topX2, topY2); ctx.lineTo(tipX2, tipY2); ctx.stroke();
+    ctx.strokeStyle = "#4a2c1a"; ctx.lineWidth = 13;
+    ctx.beginPath(); ctx.moveTo(topX2, topY2); ctx.lineTo(tipX2, tipY2); ctx.stroke();
+    /* cabeça dupla de ferro negro com fio de brasa */
+    var headA = Math.atan2(tipY2 - topY2, tipX2 - topX2);
+    [-1, 1].forEach(function(side){
+      var bx = tipX2 + Math.cos(headA + side * 1.85) * 58;
+      var by = tipY2 + Math.sin(headA + side * 1.85) * 58;
+      ctx.fillStyle = "#2b2b33"; ctx.strokeStyle = INK; ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.moveTo(tipX2, tipY2 - 16);
+      ctx.quadraticCurveTo(bx, by - 34, bx + Math.cos(headA) * 26, by + 8);
+      ctx.quadraticCurveTo(bx - 8, by + 40, tipX2, tipY2 + 22);
+      ctx.closePath(); ctx.fill(); ctx.stroke();
+      ctx.strokeStyle = "#ff5a3c"; ctx.lineWidth = 4.5;
+      ctx.beginPath();
+      ctx.moveTo(bx, by - 30);
+      ctx.quadraticCurveTo(bx + Math.cos(headA) * 24, by + 6, bx - 6, by + 36);
+      ctx.stroke();
+    });
+    ctx.fillStyle = "#c2182e"; ell(ctx, tipX2, tipY2, 11, 11); ctx.fill();
+    ctx.strokeStyle = INK; ctx.lineWidth = 3; ell(ctx, tipX2, tipY2, 11, 11); ctx.stroke();
   } else {
     /* patas da Fúria seguradas, aura roxa só dela */
     for (var side=-1;side<=1;side+=2){
@@ -13830,8 +14868,54 @@ function drawEnemy(e){
     ctx.fillText("!", e.x, e.y - e.r - 34);
   } else drawMonsterFigure(ctx, e, false);
   hpBarMini(e);
-  if (e.boss && state === "playing")
+  if (e.type === "demonio" && e.avaliacao && !e.dead){
+    var avD = e.avaliacao;
+    var segAv = Math.max(0, Math.ceil(avD.t));
+    var olhoY = e.y - e.r - 58 + Math.sin(roomTime * 3.2) * 3;
+    ctx.save();
+    ctx.fillStyle = "#fff3d6"; ctx.strokeStyle = OUTLINE; ctx.lineWidth = 3;
+    ell(ctx, e.x, olhoY, 24, 13); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = avD.fase === "bonus" ? "#ffb03a" : "#c2182e";
+    ell(ctx, e.x, olhoY, 8.5, 8.5); ctx.fill();
+    ctx.fillStyle = "#1c1216"; ell(ctx, e.x, olhoY, 3.6, 5.2); ctx.fill();
+    ctx.fillStyle = "#ffffff"; ell(ctx, e.x + 3, olhoY - 3, 2, 2); ctx.fill();
+    ctx.strokeStyle = avD.fase === "bonus" ? "#ffb03a" : "#ff8a7a";
+    ctx.lineWidth = 4; ctx.lineCap = "round";
+    ctx.beginPath();
+    ctx.arc(e.x, olhoY, 32, -Math.PI / 2,
+            -Math.PI / 2 + TAU * clamp(avD.t / 30, 0, 1));
+    ctx.stroke();
+    ctx.textAlign = "center";
+    ctx.font = "900 17px Spectral, serif";
+    var txtAv = avD.fase === "bonus"
+      ? "BÔNUS +" + avD.bonus + " · " + segAv + "s"
+      : "AVALIANDO " + String(avD.alvoNome || "").toUpperCase() +
+        " · " + segAv + "s";
+    ctx.strokeStyle = "rgba(0,0,0,0.88)"; ctx.lineWidth = 5;
+    ctx.strokeText(txtAv, e.x, olhoY - 42);
+    ctx.fillStyle = avD.fase === "bonus" ? "#ffb03a" : "#ffe9a8";
+    ctx.fillText(txtAv, e.x, olhoY - 42);
+    ctx.restore();
+  }
+  if (e.boss && state === "playing"){
     document.getElementById("bossFill").style.width = clamp(e.hp / e.maxHp * 100, 0, 100) + "%";
+    var statusEl = document.getElementById("bossStatus");
+    if (statusEl){
+      var txtStatus = "";
+      if (e.type === "demonio" && e.avaliacao){
+        var segSt = Math.max(0, Math.ceil(e.avaliacao.t));
+        txtStatus = e.avaliacao.fase === "bonus"
+          ? "Aura do Avaliar: +" + e.avaliacao.bonus + " de dano · expira em " + segSt + "s"
+          : "Avaliando " + e.avaliacao.alvoNome + " · " + segSt +
+            "s (15% do golpe médio vira bônus de 30s)";
+      }
+      if (statusEl.dataset.txt !== txtStatus){
+        statusEl.dataset.txt = txtStatus;
+        statusEl.textContent = txtStatus;
+        statusEl.classList.toggle("show", !!txtStatus);
+      }
+    }
+  }
 }
 /* servo SEM nickname flutuante (pedido do Caio: nome polui a tela e
  * fica na frente) — no mundo ele se reconhece pelo CONTORNO de
@@ -14000,9 +15084,9 @@ function drawCorpse(c){
     var txt = !player.spells.servo
       ? "Cadáver: aprende Levantar Servo na Mesa de Magias (lobby)"
       : touchMode
-        ? "Toca em LEVANTAR (" + raiseCostText(raiseServantCost()) + ")"
+        ? "Toca em LEVANTAR (" + raiseCostText(raiseCostForCorpse(c)) + ")"
         : keyLabel("servo") + ": levantar servo (" +
-        raiseCostText(raiseServantCost()) + ")";
+        raiseCostText(raiseCostForCorpse(c)) + ")";
     ctx.strokeText(txt, c.x, c.y - c.r - 40);
     ctx.fillText(txt, c.x, c.y - c.r - 40);
   }
@@ -14291,6 +15375,29 @@ function drawOneEffect(f){
       ctx.setLineDash([]);
       ctx.strokeStyle = "rgba(255,255,255,0.85)"; ctx.lineWidth = 2.4;
       ell(ctx, f.x, f.y, f.r * p, f.r * 0.68 * p); ctx.stroke();
+    } else if (f.kind === "vento"){
+      ctx.save(); ctx.lineCap = "round";
+      for (var vi = 0; vi < 26; vi++){
+        var va = vi * TAU / 26 + (vi % 3) * 0.07;
+        var vr0 = 40 + p * (f.r || 360) * 0.82;
+        var vr1 = vr0 + 64 + (vi % 4) * 18;
+        ctx.strokeStyle = vi % 3
+          ? "rgba(232,244,255," + (0.85 * (1 - p)) + ")"
+          : "rgba(255,176,58," + (0.8 * (1 - p)) + ")";
+        ctx.lineWidth = 4.6 - p * 2.4;
+        ctx.beginPath();
+        ctx.moveTo(f.x + Math.cos(va) * vr0, f.y + Math.sin(va) * vr0 * 0.72);
+        ctx.quadraticCurveTo(
+          f.x + Math.cos(va + 0.1) * (vr0 + vr1) / 2,
+          f.y + Math.sin(va + 0.1) * (vr0 + vr1) / 2 * 0.72,
+          f.x + Math.cos(va) * vr1, f.y + Math.sin(va) * vr1 * 0.72);
+        ctx.stroke();
+      }
+      ctx.strokeStyle = "rgba(232,244,255," + (0.75 * (1 - p)) + ")";
+      ctx.lineWidth = 5;
+      ell(ctx, f.x, f.y, 30 + p * (f.r || 360),
+          (30 + p * (f.r || 360)) * 0.68); ctx.stroke();
+      ctx.restore();
     } else if (f.kind === "ghost"){
       drawPlayerFigure(ctx, f.x, f.y, 1, {
         skin:SKINS[f.skin], face:f.face, walk:f.walk, moving:true,
@@ -14391,6 +15498,6 @@ updateHUD();
 updateObjective();
 requestAnimationFrame(frame);
 </script>
-<script src="online.js?v=20261220w"></script>
+<script src="online.js?v=20261220y"></script>
 </body>
 </html>

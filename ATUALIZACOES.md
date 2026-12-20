@@ -7,6 +7,173 @@ mudança, não só o que foi feito.
 
 ---
 
+## 2026-12-20 (parte 20) — O Rei Demônio evolui sozinho + Rajada do Trono + Avaliar
+
+Ordens do Caio: o Rei **sobe de nível sozinho a cada entrada** no
+salão dele, incremento **pequeno, devagar, sem saltos**; **cada pessoa
+que entra conta um passinho** (time de 4 entrando junto sobe 4). Habilidade
+nova de **rajada forte de vento** empurrando o personagem pra longe.
+Habilidade **Avaliar**: 30s avaliando o dano de **um** jogador, pega
+**15%** desse valor e soma no poder dele **por 30s**, depois volta ao
+dano normal — com **aura poderosa brilhando** durante todo o bônus,
+visível pra todos, apagando na expiração. O jogador avaliado continua
+com o mesmo dano.
+
+**Evolução.** Nível guardado no banco do servidor (tabela `meta`,
+chave `rei_demonio`, JSON `{nivel, entradas}`) — sobrevive a restart e
+não toca em conta nenhuma. Começa nível 1; como a subida acontece na
+entrada, a primeira ida já luta contra o nível 2. **Teto 30**: vida
+**+0,35%/nível** e dano **+0,2%/nível** (52.000 → ~57.278 de vida e
+92 → 97 de dano no teto), XP/ouro +1%/nível — a curva da parte 19
+(difícil <100, não tão fácil >100, muito fácil no 150, sem one-shot)
+continua valendo mesmo com o Rei no teto. Nível visível antes da luta:
+subtítulo do portal ("Rei Nv X"), barra do chefe ("REI DEMÔNIO · NV
+X"), livro da biblioteca atualizado com o nível atual e aviso na
+entrada (time inteiro entrando gera **um** aviso com o nível final,
+não um por pessoa). `GET /api/rei-demonio` público devolve
+`{nivel, entradas, nivelMax}` pra portal/livro mostrarem o nível certo
+já ao conectar. Servidor local instalado tem contagem própria (o Rei
+daquela casa evolui com as entradas naquela casa); sem servidor
+(offline), o nível mora no aparelho. Recrutado como servo, o nível que
+ele tinha conta: força **+0,5%/nível** (teto +14,5%) e custo subindo
+pouco (mana +1 a cada 2 níveis até +10 — continua cabendo no pool de
+170; ouro +2%/nível; +1 alma a cada 10 níveis). Cadáver no snapshot
+carrega o nível, então convidado que recruta paga o preço certo.
+
+**Rajada do Trono.** Telegrafada (círculo claro de raio 360 + aviso),
+vento radial exagerado (riscos de vento, anel, partículas, shake) que
+**empurra jogador e servos pra longe** com campo de vento de 0,55s —
+a física roda antes da colisão, então **parede segura e ninguém
+atravessa cenário**; dano leve de 16 pra quem estiver na área.
+Recarga de 11s (9s fervendo). Em time/sala desta rede o host avisa com
+`acao:"rajadaRei"` e **cada convidado empurra o próprio corpo** no
+próprio aparelho (sem dano duplicado: o host não relaya dano de área
+da rajada); o efeito de vento também vai no snapshot.
+
+**Avaliar.** Primeira avaliação ~7s de luta. Ele escolhe **um**
+jogador — **quem mais bateu nele até ali** (critério anunciado na tela;
+solo é você) — e por **30s** mede o **dano direto** desse jogador
+(servo não conta; intenção de dano do convidado marca `deServo`).
+Fecha a conta: bônus = **15% do golpe médio medido** (teto +45, pra
+golpe médio absurdo não virar one-shot), somado no dano dele por
+**outros 30s** com **aura poderosa** (halo dourado pulsante, línguas
+de chama, brasas subindo) **o tempo todo**; expirou, a aura apaga e
+ele volta ao dano normal. Recarga de 45s depois de expirar — não
+empilha. Sem golpe medido, sem bônus (segurar o dano durante a
+avaliação é estratégia válida e o livro ensina). Visual: olho aberto
+sobre a cabeça com anel de tempo e contador ("AVALIANDO FULANO · 23s"
+→ "BÔNUS +30 · 18s"), linha de status **dentro** da barra do chefe
+(sem HUD flutuante novo, mobile sem sobreposição) e números nos
+avisos (golpe médio, golpes contados, bônus, dano resultante).
+Snapshot leva fase/relógio/alvo/bônus: convidado vê olho, contador e
+aura iguais, e recebe os avisos de abertura/fecho/expiração.
+
+**Testes.** `test/evolucao-rei.js` novo na cadeia: entrar duas vezes
+sobe 2→3, outra masmorra não evolui, time de 3 sobe 3 passinhos com o
+nível final chegando pro host, restart preserva nível e contas, teto
+30 não passa. `test/rei-demonio.js` estendido: escala pequena no teto
+sem one-shot, custo do servo evoluído, rajada/Avaliar/aura presentes e
+replicados. E2E em Chromium com time de dois + mobile (prints em
+`shots-evolucao-rei/`): nível subindo por entrada e por pessoa,
+rajada empurrando host e convidada com parede segurando, Avaliar
+escolhendo quem mais bateu, +30 de 15% do golpe médio 200, aura nos
+dois lados, expiração voltando ao dano normal, status dentro da barra
+no mobile. Limite honesto: o relógio de 30s foi acelerado no E2E; a
+sensação dos 30s reais e do empurrão na Wi-Fi de verdade só o
+playtest confirma.
+
+---
+
+## 2026-12-20 (parte 19) — Rei Demônio: quarto portal + botão guardar/chamar sempre visível
+
+Ordem do Caio: novo portal com boss "Rei Demônio", duas salas antes,
+sentado no trono levantando devagar com machado gigante, poderes
+absurdos com efeito exagerado, vida longa — difícil abaixo do nível
+100, não tão fácil acima de 100, muito fácil no 150, impossível pra
+ninguém. Recrutável com Levantar Servo igual aos outros bosses; o
+custo ele delegou ("vc decide aí").
+
+**O portal e as salas.** Quinto portal no lobby (arena, dragão, noite,
+**Rei Demônio**, biblioteca), sem trava de nível. Salão do Rei
+Demônio: **Salão das Correntes** (3 legionários de ferro negro +
+arauto que cospe fogo) → **Antecâmara do Trono** (guarda de escudo
+torre, 2 carniceiros rápidos, arauto, faixas de lava) → **Trono do
+Rei Demônio**. Paleta própria decidida: vermelho sangue + ferro
+negro + ouro velho/osso (roxo continua só do vazio/servo/Fúria).
+Vitrais vermelhos, correntes, estandartes, brasas subindo, trono de
+ferro com chifres de osso e braseiros — o trono fica lá depois que
+ele levanta. Tema musical próprio (82 bpm, grave).
+
+**Animação do trono.** Cutscene de ~5,4s: ele nasce sentado (cabeça
+baixa, olhos semicerrados, machado plantado ao lado), pergunta quem
+ousa entrar, levanta devagar em ~2,6s, pega o machado, rugido com
+anel de fogo e o título "O REI SENTADO NO TRONO DE FERRO".
+
+**Poderes** (todos telegrafados, dá pra rolar pra fora): combo de
+machado avançando com arco gigante; **Chuva Infernal** (10–13
+círculos no chão explodindo em sequência, 78 de dano); **erupção**
+em anel ao redor dele (raio 252, 88); **salto esmagador** telegrafado
+no jogador (105); legionários chamados a 66% e 33% de vida; abaixo
+de 32% ele ferve — mais rápido, padrão mais curto e aura de brasa que
+queima quem encostar. QTE em slow motion segurando o machado gigante
+(falhar = 110) e agarrão pela mão gigante no pescoço, como os outros
+chefes. Em time/sala desta rede o snapshot agora leva os telegrafes
+e arcos do chefe pro convidado (antes só o host via onde ia
+explodir) e o estado "sentado" pra cutscene bater nos dois.
+
+**Calibração (simulação com as fórmulas reais do cliente).** Vida
+**52.000**, dano base **92**. Solo sem servos (magia sustentada pela
+regen + melee com 50% de uptime): **Nv50 ~148s, Nv80 ~118s, Nv100
+~105s, Nv120 ~94s, Nv150 ~81s**; com 4 servos fortes, ~106/90/82/
+75/66s. Dano recebido estimado com esquiva razoável (apanha ~1 golpe
+de ~95 a cada ~12s; Cura Vital Nv5 cura 52% da vida; poção cura 55):
+Nv50 ~1.140 de dano contra 512 de vida (~3 curas + 2 poções —
+difícil); Nv100 ~855 contra 912 (~1 cura — não tão fácil); Nv150
+~665 contra 1.312 (nenhuma cura — muito fácil). Maior golpe (salto,
+105) não é one-shot nem no Nv50: impossível pra ninguém. Os números
+de dano/poções são estimativa de calibração, não medição em jogo —
+quem confirma é o playtest.
+
+**Recrutamento (decisão delegada).** Além do custo normal do
+exército, o Rei cobra peso próprio, caindo com o nível: **Nv50 +85
+mana, +6 Fragmento de Alma, 4.250 de ouro; Nv100 +60/+6/2.500;
+Nv150 +45/+6/1.500** (piso). A mana extra cabe no pool máximo (170)
+somada ao custo base — pesado de propósito, impossível nunca. O
+preço inteiro aparece no botão e no prompt antes de levantar; se não
+der pra pagar, nada é cobrado. Como servo ele tem teto próprio
+(vida ~2.400×escala + 7/nível, dano 78×escala — no E2E, servo Nv5 de
+jogador Nv102: 3.114 de vida, 78 de dano), forte sem quebrar
+esquadrão (10) nem duelo (5 invocáveis); morte na masmorra continua
+permanente.
+
+**Loot/forja/loja/biblioteca.** Materiais novos **Chifre do Rei
+Demônio** e **Sangue Real** caem da legião (o Rei garante os dois);
+forja ganha o **Machado do Rei Demônio** (2 chifres, 4 sangues, 6
+ferros; varre largo e sangra); loja ganha a skin **Herdeiro do
+Trono** (2.200 de ouro). Biblioteca ganha o livro **"O Rei no Trono
+de Ferro"** (salas, poderes, custo com números) e os contadores de
+livros viraram dinâmicos. A abertura narrada continua falando de três
+portais — os MP3 não foram mexidos.
+
+**Correção do botão da tropa (Caio, junto da missão).** O botão de
+guardar tropa sumia longe dos inimigos. Agora: **GUARDAR** visível
+sempre que houver tropa em campo (lobby e masmorra, perto ou longe),
+**CHAMAR** quando guardada, e **LEVANTAR** só no contexto do cadáver
+perto — nenhum dos dois some. Rótulo grande do botão muda junto
+(antes só o texto pequeno mudava).
+
+**Testes.** `test/rei-demonio.js` novo na cadeia do `npm test`
+(estrutura, calibração, custo, teto do servo, online, botão). E2E em
+Chromium atravessando as duas salas, animação do trono
+(sentado 0,94 → levantando 0,32 → de pé), poderes com telegrafes,
+morte, recrutamento pagando ouro+alma, e botão guardar/chamar/
+levantar no mobile 915×412 — screenshots em
+`~/workspace/.tmp-pw/shots-rei-demonio/`. Limites honestos: host
+confiável sem anti-cheat (como sempre), IA mira o host, e o balance
+fino só o playtest do Caio confirma.
+
+---
+
 ## 2026-12-20 (parte 18) — HUD mobile sem atropelo + tropa guardável na masmorra com cinema pra todo mundo
 
 Print do Caio no celular: chip de time, botão de call e chip de

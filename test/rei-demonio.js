@@ -1,0 +1,167 @@
+'use strict';
+/* Rei Demônio (Caio, 2026-12-20): quarto portal, duas salas antes do
+ * boss, vida longa calibrada por simulação (difícil <100, não tão fácil
+ * >100, muito fácil no 150, impossível pra ninguém), recrutamento caro
+ * caindo com o nível e servo com teto próprio. Também cobre a correção
+ * do botão guardar/chamar tropa sempre visível com tropa em campo. */
+const fs = require('fs');
+const path = require('path');
+const { assert } = require('./ajuda');
+
+const html = fs.readFileSync(path.join(__dirname, '..', 'public', 'index.html'), 'utf8');
+const online = fs.readFileSync(path.join(__dirname, '..', 'public', 'online.js'), 'utf8');
+const server = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
+
+/* estrutura: portal no lobby, masmorra com 2 salas + trono */
+assert(/dungeon:"demonio",x:1160/.test(html), 'portal do Rei Demônio no lobby');
+const dung = html.match(/demonio: \{\s+name:"Salão do Rei Demônio"[\s\S]*?\n  \}\n\};/);
+assert(!!dung, 'masmorra demonio definida');
+assert((dung[0].match(/\{ name:/g) || []).length === 3,
+  'exatamente 2 salas antes do boss (3 no total)');
+assert(dung[0].includes('foes:["demonio"]'), 'última sala é só o Rei');
+assert(!/level|nivel/i.test(dung[0].split('rooms:')[0].replace('bossName', '')),
+  'sem trava de nível na masmorra nova');
+
+/* boss: vida longa e dano da calibração */
+const boss = html.match(/demonio:\{ name:"Rei Demônio",\s+hp:(\d+),speed:\d+,dmg:(\d+)/);
+assert(!!boss, 'monstro demonio definido');
+const HP = Number(boss[1]), DMG = Number(boss[2]);
+assert(HP === 52000 && DMG === 92, `vida/dano calibrados (veio ${HP}/${DMG})`);
+
+/* simulação com as fórmulas reais do cliente:
+ * maxHp=120+8*(nv-1); magicDmg=34+2*(nv-1); Bola de Fogo Nv5 power 1,72
+ * custo ~26,4; mana regen 19,5/s; arma +5 dano 108 cd 0,378 crit ~22%;
+ * magia sustentada pela regen +15% burst, melee 50% de uptime. */
+function sim(nv, servos) {
+  const magicDmg = 34 + 2 * (nv - 1);
+  const fogo = magicDmg * 1.72;
+  const dpsMagia = fogo * (19.5 / 26.4) * 1.15;
+  const dpsMelee = 108 / 0.378 * 1.11 * 0.5;
+  const dps = dpsMagia + dpsMelee + (servos ? 140 : 0);
+  return { tempo: HP / dps, dps, maxHp: 120 + 8 * (nv - 1) };
+}
+const niveis = [50, 80, 100, 120, 150];
+const tempos = niveis.map(nv => sim(nv, false).tempo);
+console.log('simulação solo sem servos: ' +
+  niveis.map((nv, i) => `Nv${nv} ${tempos[i].toFixed(0)}s`).join(' · '));
+assert(tempos[0] > 120 && tempos[0] < 185, 'Nv50: luta longa e difícil');
+assert(tempos[2] > 82 && tempos[2] < 130, 'Nv100: não tão fácil');
+assert(tempos[4] > 58 && tempos[4] < 102, 'Nv150: muito fácil');
+for (let i = 1; i < tempos.length; i++)
+  assert(tempos[i] < tempos[i - 1], 'tempo cai conforme o nível sobe');
+/* sem one-shot: maior golpe (salto 105) não mata nem Nv50 cheio */
+assert(105 < sim(50, false).maxHp * 0.35, 'nenhum golpe é one-shot no Nv50');
+
+/* custo de recrutamento: pesado, caindo com o nível do JOGADOR e
+ * subindo pouquinho com o nível EVOLUÍDO do Rei que caiu */
+function custoRei(nv, reiNv) {
+  const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+  const passos = Math.max(0, (reiNv || 1) - 1);
+  return {
+    mana: clamp(Math.round(110 - nv * 0.5), 45, 110) +
+          Math.min(10, Math.floor(passos / 2)),
+    alma: 6 + Math.floor(passos / 10),
+    gold: Math.round(clamp(Math.round(6000 - nv * 35), 1500, 6000) *
+          (1 + passos * 0.02)),
+  };
+}
+assert(html.includes('c.mana += clamp(Math.round(110 - lvl * 0.5), 45, 110)'),
+  'fórmula de mana do recrutamento no cliente');
+assert(html.includes('c.gold = Math.round(clamp(Math.round(6000 - lvl * 35), 1500, 6000)'),
+  'fórmula de ouro do recrutamento no cliente');
+const c50 = custoRei(50, 1), c100 = custoRei(100, 1), c150 = custoRei(150, 1);
+assert(c50.mana === 85 && c50.gold === 4250 && c50.alma === 6, 'Nv50 x Rei Nv1: +85 mana, 6 alma, 4250 ouro');
+assert(c100.mana === 60 && c100.gold === 2500, 'Nv100 x Rei Nv1: +60 mana, 2500 ouro');
+assert(c150.mana === 45 && c150.gold === 1500, 'Nv150 x Rei Nv1: +45 mana, 1500 ouro (piso)');
+assert(c50.mana + 40 <= 170, 'custo total de mana cabe no pool máximo (170)');
+assert(c50.gold > c100.gold && c100.gold > c150.gold, 'ouro cai com o nível do jogador');
+const c50max = custoRei(50, 30);
+assert(c50max.mana === 95 && c50max.alma === 8 && c50max.gold === 6715,
+  `Rei evoluído no teto custa mais, sem saltos (veio ${JSON.stringify(c50max)})`);
+assert(c50max.mana + 40 <= 170, 'mesmo no teto o custo cabe no pool de mana');
+
+/* servo Rei com teto próprio (não quebra esquadrão/duelo) */
+assert(html.includes('maxHp = Math.round((2400 * stats.servantScale + player.level * 7)'),
+  'servo Rei Demônio com vida teto próprio');
+
+/* materiais/loot/forja/livro/QTE/agarrão/trono */
+for (const trecho of ['chifre:', 'sangue:', 'machadorei:', 'herdeiro:',
+                      'id:"demonio", title:"O Rei no Trono de Ferro"',
+                      'demonio:{ kind:"machado"', 'e.seated = 1',
+                      'function drawThrone', 'CHUVA INFERNAL']) {
+  assert(html.includes(trecho), 'presente no cliente: ' + trecho);
+}
+
+/* online: destino nos dois lados + efeitos do chefe pro convidado */
+assert(server.includes("'demonio'"), 'servidor aceita destino demonio');
+assert(online.includes('demonio:"demonio"'), 'mapas de destino do online');
+assert(online.includes('scene==="demonio"'), 'onlEhMasmorra inclui demonio');
+assert(online.includes('efeitos:'), 'snapshot leva telegrafes do chefe');
+assert(online.includes('seated'), 'snapshot leva o Rei sentado');
+
+/* botão guardar/chamar sempre visível com tropa; LEVANTAR no cadáver */
+const btn = html.match(/function updateServoButton\(\)\{[\s\S]*?\n\}\nvar xpFillEl/);
+assert(!!btn, 'updateServoButton presente');
+assert(btn[0].includes('cadaverPerto') && btn[0].includes('"LEVANTAR"'),
+  'LEVANTAR aparece no contexto do cadáver');
+assert(btn[0].includes('areaSegura() && armySize() > 0') &&
+       btn[0].includes('scene !== "duelo" && servants.length'),
+  'guardar/chamar visível no lobby e na masmorra com tropa');
+assert(btn[0].includes('"GUARDAR"') && btn[0].includes('"CHAMAR"'),
+  'rótulos GUARDAR/CHAMAR no botão');
+
+/* evolução: incremento pequeno por pessoa que entra, teto 30,
+ * curva continua valendo mesmo no teto */
+function escalaRei(nivel) {
+  const passos = Math.max(0, Math.min(30, nivel) - 1);
+  return { vida: 1 + passos * 0.0035, dano: 1 + passos * 0.002 };
+}
+assert(html.includes('hp:1 + extra * 0.0035'), 'escala de vida pequena no cliente');
+assert(html.includes('REI_DEMONIO_NIVEL_MAX = 30'), 'teto 30 no cliente');
+assert(server.includes('REI_DEMONIO_NIVEL_MAX = 30'), 'teto 30 no servidor');
+assert(server.includes("inst.destino === 'demonio'") &&
+       server.includes('evoluirReiDemonio()'),
+  'servidor evolui o Rei por pessoa que entra');
+assert(server.includes("'/api/rei-demonio'"), 'endpoint público do nível do Rei');
+const teto = escalaRei(30);
+console.log(`Rei no teto: vida ${Math.round(HP * teto.vida)} dano ${Math.round(DMG * teto.dano)}`);
+assert(Math.round(HP * teto.vida) < HP * 1.11, 'vida no teto sobe ~10%, sem salto');
+assert(Math.round(DMG * teto.dano) <= 98, 'dano no teto continua sem one-shot');
+assert(105 * teto.dano < sim(50, false).maxHp * 0.36, 'maior golpe no teto não vira one-shot');
+assert(html.includes('" · Rei Nv " + reiDemonioNivel'), 'portal mostra o nível do Rei');
+assert(html.includes('d.bossName.toUpperCase()') && html.includes('" · NV " + (bossRef.reiNivel'), 'barra do chefe mostra o nível');
+assert(html.includes('{{reiNivel}}'), 'livro da biblioteca mostra o nível atual');
+assert(html.includes('reiNivel:reiDemonioNivel'), 'livro recebe o nível dinâmico');
+assert(html.includes('corpse.reiNivel'), 'cadáver guarda o nível que o Rei tinha');
+assert(html.includes('var reiForca = 1 + Math.max(0, reiNvServo - 1) * 0.005'), 'servo Rei evoluído levanta mais forte');
+
+/* rajada de vento: telegrafe, empurrão com física, replicada */
+for (const trecho of ['function reiRajada', 'RAJADA DO TRONO',
+                      'ventoT', 'ventoForca', 'kind:"vento"',
+                      'collideWorld(player)']) {
+  assert(html.includes(trecho), 'rajada presente: ' + trecho);
+}
+assert(online.includes('rajadaRei'), 'rajada atravessa pro convidado');
+assert(online.includes('fx.kind === "vento"'), 'efeito de vento no snapshot');
+
+/* Avaliar: 30s medindo UM jogador, 15% do golpe médio, bônus 30s
+ * com aura poderosa, expira pro dano normal, recarga sem empilhar */
+for (const trecho of ['function reiIniciarAvaliacao',
+                      'function reiAtualizarAvaliacao',
+                      'av.bonus = Math.min(45, Math.round(media * 0.15))',
+                      'av.fase = "bonus"; av.t = 30',
+                      'e.dmg = e.dmgBase || e.dmg',
+                      'e.avaliacaoCd = 45',
+                      'AVALIANDO ', 'BÔNUS +', 'bossStatus']) {
+  assert(html.includes(trecho), 'avaliar presente: ' + trecho);
+}
+assert(html.includes('e.avaliacao.fase === "bonus"') &&
+       html.includes('aura poderosa brilhando'),
+  'aura poderosa durante todo o bônus');
+assert(online.includes('avaliacao:e.avaliacao'), 'avaliação no snapshot');
+assert(online.includes('__onlJogadoresNaLuta'), 'host sabe quem tá na luta');
+assert(online.includes('deServo'), 'dano de servo não conta na avaliação');
+const mediaExemplo = 200;
+assert(Math.round(mediaExemplo * 0.15) === 30, '15% do golpe médio 200 = +30');
+
+console.log('\nREI DEMÔNIO OK');

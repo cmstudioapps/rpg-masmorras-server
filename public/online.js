@@ -436,9 +436,11 @@ var ONL_CHAVES_APARELHO = [
   "rpg-masmorras-aparelho-v1"
 ];
 var ONL_DESTINO_POR_CENA = { arena:"gladiador", dragao:"dragao",
-                             noite:"furia", biblioteca:"biblioteca" };
+                             noite:"furia", demonio:"demonio",
+                             biblioteca:"biblioteca" };
 var ONL_CENA_POR_DESTINO = { gladiador:"arena", dragao:"dragao",
-                             furia:"noite", biblioteca:"biblioteca" };
+                             furia:"noite", demonio:"demonio",
+                             biblioteca:"biblioteca" };
 
 function onlAgora(){ return Date.now(); }
 function onlClamp(v,a,b){ return v<a?a:(v>b?b:v); }
@@ -446,7 +448,7 @@ function onlNum(v, padrao){ v = Number(v); return isFinite(v) ? v : padrao; }
 function onlR1(v){ return Math.round(v*10)/10; }
 function onlEsc(s){ return String(s == null ? "" : s).replace(/[&<>"]/g, function(c){
   return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]; }); }
-function onlEhMasmorra(){ return scene==="arena"||scene==="dragao"||scene==="noite"; }
+function onlEhMasmorra(){ return scene==="arena"||scene==="dragao"||scene==="noite"||scene==="demonio"; }
 function onlAmbiente(){
   if (scene === "lobby") return "lobby";
   if (scene === "biblioteca") return "biblioteca";
@@ -496,6 +498,49 @@ function onlEnviar(obj){
   try{ onlWs.send(JSON.stringify(obj)); return true; }catch(e){ return false; }
 }
 function onlToast(msg, cor){ if (typeof toast === "function") toast(msg, cor || "#ffb03a"); }
+
+/* Rei Demônio evolui por pessoa que entra (servidor guarda o nível).
+ * Anúncio com debounce: time de 4 sobe 4 passinhos, mas o jogador vê
+ * um aviso só com o nível final, não quatro toasts empilhados. */
+var onlReiAvisoTimer = null;
+function onlAplicarReiNivel(nivel, anunciar){
+  if (!nivel || typeof definirReiDemonio !== "function") return;
+  var antes = reiDemonioNivel;
+  definirReiDemonio(nivel, null, false);
+  if (!anunciar) return;
+  if (onlReiAvisoTimer) clearTimeout(onlReiAvisoTimer);
+  onlReiAvisoTimer = setTimeout(function(){
+    onlReiAvisoTimer = null;
+    if (scene !== "demonio") return;
+    onlToast(reiDemonioNivel > antes
+      ? "O Rei Demônio evoluiu: nível " + reiDemonioNivel +
+        ", recruta. Cada pessoa que entra no salão dele conta um passinho."
+      : "Rei Demônio nível " + reiDemonioNivel + " esperando no trono.",
+      "#ff8a7a");
+  }, 900);
+}
+function onlBuscarReiDemonio(){
+  onlFetch("/api/rei-demonio", {}).then(function(r){
+    if (r.dados && r.dados.rei)
+      definirReiDemonio(r.dados.rei.nivel, r.dados.rei.entradas, false);
+  }).catch(function(){ /* portal mostra o último nível conhecido */ });
+}
+window.__onlJogadoresNaLuta = function(){
+  var lista = [{ token:"local", nome:player ? player.name : "Recruta" }];
+  if (onlInstancia)
+    Object.keys(onlRemotos).forEach(function(token){
+      var r = onlRemotos[token];
+      if (r.instanciaId === onlInstancia.id && !r.morto)
+        lista.push({ token:token, nome:r.nome || "Recruta" });
+    });
+  return lista;
+};
+window.__onlRajadaRei = function(e, raio){
+  if (!onlHostAtivo()) return;
+  onlEnviar({ type:"acao", acao:"rajadaRei",
+    dados:{ cena:scene, sala:roomIdx, x:onlR1(e.x), y:onlR1(e.y),
+            r:raio } });
+};
 
 /* ---------------- movimento suave dos outros (Caio, 2026-12-20) ----------------
  * "mesmo o ping baixo os personagem pulam": o ping era inocente. A
@@ -3152,7 +3197,7 @@ function onlAplicarSnapshotConta(){
   player.speed = onlClamp(onlNum(s.speed,242),80,900);
   player.critBonus = onlClamp(onlNum(s.critBonus,0),0,0.9);
   player.dmgMult = onlClamp(onlNum(s.dmgMult,1),0.2,50);
-  bossKills = { arena:0, dragao:0, noite:0 };
+  bossKills = { arena:0, dragao:0, noite:0, demonio:0 };
   if (s.bossKills && typeof s.bossKills === "object")
     Object.keys(bossKills).forEach(function(id){
       bossKills[id] = Math.max(0, Math.round(onlNum(s.bossKills[id],0)));
@@ -3548,6 +3593,7 @@ function onlTratarMensagem(msg){
       }
       onlConectado = true;
       onlJaConectou = true;
+      onlBuscarReiDemonio();
       onlEsconderResgate();
       onlResgateDispensado = false;
       onlTentativa = 0;
@@ -3655,6 +3701,7 @@ function onlTratarMensagem(msg){
       break;
     case "membroEntrou":
       if (msg.nome) onlToast(msg.nome + " entrou na mesma ida, recruta.", "#7ee787");
+      if (msg.reiNivel) onlAplicarReiNivel(msg.reiNivel, true);
       break;
     case "membroSaiu": {
       delete onlFantasmas[msg.token];
@@ -3707,6 +3754,8 @@ function onlTratarMensagem(msg){
 }
 
 function onlEntrouInstancia(msg){
+  if (msg.reiNivel)
+    onlAplicarReiNivel(msg.reiNivel, msg.destino === "demonio");
   onlInstancia = {
     id:msg.instanciaId, destino:msg.destino, seed:msg.seed,
     hostToken:msg.hostToken, voceHost:!!msg.voceHost
@@ -4357,7 +4406,13 @@ function onlSerializarInimigo(e, idx){
     shieldUp:!!e.shieldUp, swingT:onlR1(e.swingT || 0),
     boss:!!e.boss, dead:!!e.dead, seen:!!e.seen,
     freezeT:onlR1(e.freezeT || 0), stunT:onlR1(e.stunT || 0),
-    fearT:onlR1(e.fearT || 0), phase:e.phase || 0
+    fearT:onlR1(e.fearT || 0), phase:e.phase || 0,
+    seated:onlR1(e.seated || 0),
+    reiNivel:e.reiNivel || 0, dmg:Math.round(e.dmg || 0),
+    avaliacao:e.avaliacao ? {
+      fase:e.avaliacao.fase, t:onlR1(Math.max(0, e.avaliacao.t)),
+      alvoNome:String(e.avaliacao.alvoNome || "").slice(0, 24),
+      bonus:e.avaliacao.bonus || 0 } : null
   };
 }
 function onlSerializarServos(){
@@ -4400,7 +4455,19 @@ function onlEnviarSnapshot(){
                  friendly:!!p.friendly, life:onlR1(p.life || 1),
                  dmg:Math.round(p.dmg || 10) };
       }),
-      servos:onlSerializarServos()
+      servos:onlSerializarServos(),
+      /* telegrafes e arcos do chefe: convidado vê onde vai explodir
+       * (chuva infernal, erupção, salto e combo do Rei Demônio) */
+      efeitos:(typeof effects !== "undefined" ? effects : [])
+        .filter(function(fx){
+          return fx.kind === "telegraph" || fx.kind === "slash" ||
+                 fx.kind === "vento";
+        }).slice(0,40).map(function(fx){
+          return { kind:fx.kind, x:onlR1(fx.x), y:onlR1(fx.y),
+                   r:fx.r || 0, dir:fx.dir || 0, range:fx.range || 0,
+                   arc:fx.arc || 0, color:fx.color || "#ff5a3c",
+                   t:onlR1(fx.t || 0), maxT:onlR1(fx.maxT || fx.t || 1) };
+        })
   };
   /* barris/cadáveres mudam devagar: vão a cada 5 ticks (snapshot
    * menor = menos serialização no host e menos parse no convidado) */
@@ -4412,6 +4479,7 @@ function onlEnviarSnapshot(){
     dadosSnap.cadaveres = corpses.slice(0,40).map(function(c){
       return { type:c.type, x:onlR1(c.x), y:onlR1(c.y), r:c.r,
                boss:!!c.boss, face:Math.round((c.face||0)*1000)/1000,
+               reiNivel:c.reiNivel || 0,
                t:onlR1(c.t || 30) };
     });
   }
@@ -4458,7 +4526,9 @@ function onlNovoInimigoRemoto(s){
     shieldUp:!!s.shieldUp, summonStage:0, chargeDir:0, hitDone:false,
     seed:Math.random()*100, seen:!!s.seen, stepBackT:0,
     grabCd:0, qteCd:0, vulnerableT:0,
-    introY:s.introY || 0, swingT:s.swingT || 0, hopT:0
+    introY:s.introY || 0, swingT:s.swingT || 0, hopT:0,
+    seated:s.seated || 0, reiNivel:s.reiNivel || 0,
+    avaliacao:s.avaliacao || null, dmgBase:s.dmg || base.dmg
   };
 }
 function onlAplicarSnapshot(msg){
@@ -4517,6 +4587,26 @@ function onlAplicarSnapshot(msg){
     e.boss = !!s.boss; e.dead = !!s.dead; e.seen = !!s.seen;
     e.freezeT = s.freezeT || 0; e.stunT = s.stunT || 0;
     e.fearT = s.fearT || 0; e.phase = s.phase || 0;
+    e.seated = s.seated || 0;
+    if (s.reiNivel){ e.reiNivel = s.reiNivel;
+      if (typeof definirReiDemonio === "function")
+        definirReiDemonio(s.reiNivel, null, false); }
+    if (s.dmg) e.dmg = s.dmg;
+    var faseAntes = e.avaliacao ? e.avaliacao.fase : null;
+    e.avaliacao = s.avaliacao || null;
+    if (e.type === "demonio" && faseAntes !== (e.avaliacao && e.avaliacao.fase)){
+      if (e.avaliacao && e.avaliacao.fase === "avaliando")
+        onlToast("O Rei Demônio avalia " + e.avaliacao.alvoNome +
+          " por 30s, recruta: 15% do golpe médio dele viram bônus " +
+          "de dano por 30s.", "#ffb03a");
+      else if (e.avaliacao && e.avaliacao.fase === "bonus")
+        onlToast("Avaliação fechada: o Rei ganhou +" +
+          e.avaliacao.bonus + " de dano por 30s, aura acesa. " +
+          "O dano do avaliado não mudou.", "#ffb03a");
+      else if (faseAntes === "bonus")
+        onlToast("A aura apagou, recruta: o bônus do Rei expirou e " +
+          "ele voltou ao dano normal.", "#e8f4ff");
+    }
     if (estavaVivo && e.dead) onlCelebrarMorteRemota(idx, e);
   });
   if (enemies.length > lista.length) enemies.length = lista.length;
@@ -4560,6 +4650,7 @@ function onlAplicarSnapshot(msg){
       return !onlCadaveresLevantados[chave];
     }).map(function(c){
       return { type:c.type, x:c.x, y:c.y, r:c.r, boss:!!c.boss,
+               reiNivel:c.reiNivel || undefined,
                t:c.t || 30, face:c.face || 0 };
     });
     corpses = permanentes.concat(remotos);
@@ -4579,6 +4670,16 @@ function onlAplicarSnapshot(msg){
   }
   if (Array.isArray(dados.servos))
     onlGuardarFantasmas(msg.de, msg.nome, dados.servos, dados.em);
+  if (Array.isArray(dados.efeitos) && typeof effects !== "undefined"){
+    /* só troca os efeitos que vieram do host; os meus (magia minha,
+     * slash meu) continuam */
+    effects = effects.filter(function(fx){ return !fx.remoto; })
+      .concat(dados.efeitos.map(function(fx){
+        return { kind:fx.kind, x:fx.x, y:fx.y, r:fx.r, dir:fx.dir,
+                 range:fx.range, arc:fx.arc, color:fx.color,
+                 t:fx.t, maxT:fx.maxT, remoto:true };
+      }));
+  }
   var agora = onlAgora();
   if (agora - onlUltimoObjetivoEm > 200){
     onlUltimoObjetivoEm = agora;
@@ -4689,10 +4790,12 @@ function onlDanoRemoto(msg){
     if (isFinite(dados.x) && isFinite(dados.y)){
       player.x = dados.x; player.y = dados.y;
     }
+    window.__reiAtacante = dados.deServo ? null
+      : { token:msg.de || "convidado", nome:msg.nome || "Recruta" };
     try{
       origHurtEnemy(e, Math.max(1, Math.round(onlNum(msg.quantidade,1))),
         onlNum(dados.dir, 0), !!dados.crit, arma);
-    } finally { player.x = px; player.y = py; }
+    } finally { player.x = px; player.y = py; window.__reiAtacante = null; }
     onlEnviarSnapshot();
     return;
   }
@@ -4856,6 +4959,18 @@ function onlAcaoRemota(msg){
   }
   if (msg.acao === "visual"){
     onlReceberVisuais(dados);
+    return;
+  }
+  if (msg.acao === "rajadaRei"){
+    if (dados.cena !== scene || dados.sala !== roomIdx) return;
+    var rx = onlNum(dados.x, player.x), ry = onlNum(dados.y, player.y);
+    var rr2 = onlClamp(onlNum(dados.r, 360), 60, 520);
+    effects.push({ kind:"vento", x:rx, y:ry, r:rr2, t:0.75, maxT:0.75,
+                   remoto:true });
+    floater(rx, ry - 92, "RAJADA DO TRONO!", "#e8f4ff", 24);
+    noiseBurst(0.85, 0.32, 900); shake = Math.max(shake, 10);
+    if (typeof reiAplicarVento === "function")
+      reiAplicarVento(bossRef, rx, ry, rr2);
     return;
   }
   if (msg.acao === "magia"){
@@ -5084,6 +5199,8 @@ hurtEnemy = function(e, dmg, dir, crit, w){
     onlEnviar({ type:"dano", alvoId:idx,
       quantidade:Math.max(1, Math.round(dmg)),
       dados:{ dir:Math.round(dir*1000)/1000, crit:!!crit,
+              deServo:!!(window.__ultimoAtacanteServo &&
+                servants.indexOf(window.__ultimoAtacanteServo) >= 0),
               x:onlR1(player.x), y:onlR1(player.y),
               cena:scene, sala:roomIdx,
               arma:w ? { burn:w.burn || 0, bleed:w.bleed || 0,

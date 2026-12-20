@@ -58,7 +58,7 @@ const SNAPSHOT_MAX_BYTES = 128 * 1024;    // snapshot do host (inimigos/boss)
 const RELAY_MAX_BYTES = 16 * 1024;        // dano/ação/evento/drop/morte...
 const WS_LIMITE_POR_SEGUNDO = 120;        // mensagens/s por conexão (presença+snapshot cabem folgado)
 const WS_MAX_CONEXOES = 200;
-const DESTINOS = ['gladiador', 'dragao', 'furia', 'biblioteca'];
+const DESTINOS = ['gladiador', 'dragao', 'furia', 'demonio', 'biblioteca'];
 const DUELO_TTL_MS = Number(process.env.RPG_DUELO_TTL_MS || CONVITE_TTL_MS);       // convite de duelo expira em ~30 s
 const DUELO_COOLDOWN_MS = Number(process.env.RPG_DUELO_COOLDOWN_MS || CONVITE_COOLDOWN_MS); // anti-spam igual ao de time
 const DUELO_MAX_MS = Number(process.env.RPG_DUELO_MAX_MS || 30 * 60 * 1000); // teto de segurança da arena (30 min)
@@ -136,7 +136,41 @@ const stmt = {
   upsertLegadoMigracao: db.prepare(`
     INSERT INTO legados (token, perfil) VALUES (@token, @perfil)
     ON CONFLICT(token) DO UPDATE SET perfil = excluded.perfil`),
+  lerMeta: db.prepare('SELECT valor FROM meta WHERE chave = ?'),
+  gravarMeta: db.prepare(`INSERT INTO meta (chave, valor) VALUES (@chave, @valor)
+    ON CONFLICT(chave) DO UPDATE SET valor = excluded.valor`),
 };
+
+/* Rei Demônio evolui sozinho (Caio, 2026-12-20): cada ida NOVA na
+ * masmorra dele sobe o nível dele em 1, guardado na tabela meta deste
+ * servidor (sobrevive a restart/deploy, não mexe em conta nenhuma).
+ * Teto 30: vida/dano somam aos poucos no cliente e a curva dele
+ * (difícil <100, não tão fácil >100, muito fácil no 150) continua
+ * valendo — nunca vira impossível. CADA pessoa que entra conta um
+ * passinho (Caio: time de 4 entrando junto sobe 4). Servidor local
+ * instalado tem a contagem dele; o global é o principal. */
+const REI_DEMONIO_NIVEL_MAX = 30;
+function reiDemonioEstado() {
+  let dados = null;
+  try {
+    const linha = stmt.lerMeta.get('rei_demonio');
+    dados = linha ? JSON.parse(linha.valor) : null;
+  } catch { dados = null; }
+  const nivel = Math.max(1, Math.min(REI_DEMONIO_NIVEL_MAX,
+    Math.round(Number(dados && dados.nivel) || 1)));
+  const entradas = Math.max(0, Math.round(Number(dados && dados.entradas) || 0));
+  return { nivel, entradas, nivelMax: REI_DEMONIO_NIVEL_MAX };
+}
+function evoluirReiDemonio() {
+  const antes = reiDemonioEstado();
+  const depois = {
+    nivel: Math.min(REI_DEMONIO_NIVEL_MAX, antes.nivel + 1),
+    entradas: antes.entradas + 1,
+  };
+  stmt.gravarMeta.run({ chave: 'rei_demonio', valor: JSON.stringify(depois) });
+  return { ...depois, nivelMax: REI_DEMONIO_NIVEL_MAX,
+           subiu: depois.nivel > antes.nivel };
+}
 
 /* Migração automática do contas.json: só na primeira subida (banco vazio),
  * igual ao servidor antigo. Importa contas (hash + progresso intactos) e
@@ -661,6 +695,11 @@ function iniciarAnuncioRede() {
 async function tratarApi(req, res, url) {
   const rota = url.pathname;
   try {
+    if (rota === '/api/rei-demonio' && req.method === 'GET') {
+      // nível atual do Rei neste servidor (portal/livro mostram antes
+      // de entrar; quem evolui é a ida nova, no usarPortal)
+      return enviarJson(res, 200, { ok: true, rei: reiDemonioEstado() });
+    }
     if (rota === '/api/rede/registrar' && req.method === 'POST') {
       const ip = ipDoPedido(req);
       const agora = Date.now();
@@ -1770,17 +1809,26 @@ function expirarConvitesDuelo() {
 // ------------------------------------------------------- portal/instância
 function entrarNaInstancia(j, inst, puxadoPor) {
   cancelarConvitesDueloDe(j, `${j.nome} entrou no portal e o chamado de duelo caiu.`);
+  if (inst.destino === 'demonio') {
+    // cada pessoa que entra no salão dele conta um passinho de evolução
+    const rei = evoluirReiDemonio();
+    inst.reiNivel = rei.nivel;
+    inst.reiSubiu = rei.subiu;
+  }
   j.instanciaId = inst.id; j.servos = []; // tropa do lobby não vaza pra masmorra
   j.morto = false;
   inst.membros.set(j.token, ++seqGlobal);
   marcarMudanca(j);
   enviar(j, { type: 'entrouInstancia', instanciaId: inst.id, destino: inst.destino,
     seed: inst.seed, hostToken: inst.hostToken, voceHost: inst.hostToken === j.token,
+    reiNivel: inst.reiNivel || null, reiSubiu: !!inst.reiSubiu,
     puxadoPor: puxadoPor || null, membros: [...inst.membros.keys()] });
   for (const token of inst.membros.keys()) {
     if (token === j.token) continue;
     const outro = jogadores.get(token);
-    if (outro) enviar(outro, { type: 'membroEntrou', token: j.token, nome: j.nome, instanciaId: inst.id });
+    if (outro) enviar(outro, { type: 'membroEntrou', token: j.token, nome: j.nome,
+      instanciaId: inst.id, reiNivel: inst.reiNivel || null,
+      reiSubiu: !!inst.reiSubiu });
   }
   const time = timeDoJogador(j);
   if (time) avisarTime(time);
@@ -2400,4 +2448,4 @@ if (require.main === module) {
     });
   }
 }
-module.exports = { server, wss, db, DB_FILE, LEGACY_JSON, jogadores, times, instancias, duelos, salasRede, salasRedeAtivas, enderecosRedeLocal, ehIpPrivadoOuLocal, nomeLocal, vizinhosAtivos, mdnsResposta, mdnsLerNome, presencasRedeAtivas, ehIpRedeCasa };
+module.exports = { server, wss, db, DB_FILE, LEGACY_JSON, jogadores, times, instancias, duelos, salasRede, salasRedeAtivas, enderecosRedeLocal, ehIpPrivadoOuLocal, nomeLocal, vizinhosAtivos, mdnsResposta, mdnsLerNome, presencasRedeAtivas, ehIpRedeCasa, reiDemonioEstado, evoluirReiDemonio, REI_DEMONIO_NIVEL_MAX };
