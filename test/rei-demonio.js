@@ -144,42 +144,47 @@ for (const trecho of ['function reiRajada', 'RAJADA DO TRONO',
 assert(online.includes('rajadaRei'), 'rajada atravessa pro convidado');
 assert(online.includes('fx.kind === "vento"'), 'efeito de vento no snapshot');
 
-/* Avaliar: 30s medindo UM jogador, 15% do golpe médio, bônus 30s
- * com aura poderosa, expira pro dano normal, recarga sem empilhar */
+/* Avaliar (redesenho Caio, 2026-12-20): sem medir — lê a ficha do alvo
+ * NA HORA e os ganhos são PERMANENTES (30% vida, 15% dano, 50%
+ * velocidade, somados ao que o Rei já tem). A aura de 60s é só aviso
+ * visual; nada reverte quando ela apaga. */
 for (const trecho of ['function reiIniciarAvaliacao',
                       'function reiAtualizarAvaliacao',
-                      'av.bonus = Math.min(45, Math.round(media * 0.15))',
-                      'av.fase = "bonus"; av.t = 30',
-                      'e.dmg = e.dmgBase || e.dmg',
+                      'REI_AVALIAR_FRACAO = { vida:0.30, dano:0.15, velocidade:0.50 }',
+                      'REI_AVALIAR_AURA_T = 60',
+                      'e.maxHp += ganhoHp; e.hp += ganhoHp',
+                      'e.dmg += ganhoDmg; e.dmgBase = e.dmg',
+                      'e.speed = (e.speedBase || e.speed) + ganhoVel',
                       'e.avaliacaoCd = (e.avaliacaoUsos || 0) < (e.avaliacaoLiberados || 1) ? 6 : 45',
-                      'AVALIANDO ', 'BÔNUS +', 'bossStatus']) {
+                      'bossStatus']) {
   assert(html.includes(trecho), 'avaliar presente: ' + trecho);
 }
-assert(html.includes('e.avaliacao.fase === "bonus"') &&
-       html.includes('aura poderosa brilhando'),
-  'aura poderosa durante todo o bônus');
-assert(online.includes('avaliacao:e.avaliacao'), 'avaliação no snapshot');
+assert(html.includes('if (e.avaliacao){') && html.includes('aura poderosa'),
+  'aura poderosa enquanto o avaliacao existir (fase única, sem medir)');
+assert(!html.includes('av.fase = "bonus"') && !html.includes('fase:"avaliando"'),
+  'mecânica antiga de medir 30s não sobrou');
+assert(online.includes('ganhoHp:e.avaliacao.ganhoHp'), 'ganho permanente no snapshot');
 assert(online.includes('__onlJogadoresNaLuta'), 'host sabe quem tá na luta');
 assert(online.includes('deServo'), 'dano de servo não conta na avaliação');
-const mediaExemplo = 200;
-assert(Math.round(mediaExemplo * 0.15) === 30, '15% do golpe médio 200 = +30');
+assert(Math.round(912 * 0.30) === 274, '30% de 912 de vida = +274 permanente');
+assert(Math.round(66 * 0.15) === 10, '15% de 66 de dano = +10 permanente');
+assert(Math.round(242 * 0.50) === 121, '50% de 242 de velocidade = +121 permanente');
 
-
-/* Avaliar também a vida: 15% da vida máxima do mesmo jogador viram
- * ESCUDO temporário visível por 30s (não é cura, resto some) */
-for (const trecho of ['av.escudoMax = Math.round(vidaMaxAlvo * 0.15)',
-                      'e.escudoAvaliar = av.escudo',
-                      'var absorvido = Math.min(e.escudoAvaliar, dmg)',
-                      'ESCUDO DO REI QUEBRADO!',
-                      'bossShieldFill',
-                      'o escudo restante']) {
-  assert(html.includes(trecho), 'escudo do Avaliar presente: ' + trecho);
+/* gatilho instantâneo: primeiro golpe mais forte que o dano atual do
+ * Rei já dispara, sem esperar o timer nem o patternCd */
+for (const trecho of ['dmgCheio > e.dmg', 'alvoInstantaneo',
+                      'reiCandidatosAvaliacao()', 'criterio = "golpe"']) {
+  assert(html.includes(trecho), 'gatilho do primeiro golpe presente: ' + trecho);
 }
-assert(online.includes('escudo:Math.round(e.escudoAvaliar'),
-  'escudo do Avaliar no snapshot pros convidados');
+assert(html.includes('dano:(player && typeof weapon === "function")') ||
+       html.includes('dano:player ? Math.round(weapon().dmg'),
+  'candidato local leva dano de verdade (arma equipada)');
+assert(html.includes('velocidade:player ? Math.round(player.speed'),
+  'candidato local leva velocidade de verdade');
+assert(online.includes('dano:(player && typeof weapon === "function")'),
+  'candidato local do host leva dano de verdade');
+assert(online.includes('velocidade:242'), 'candidato remoto tem velocidade estimada (protocolo não transmite upgrade)');
 assert(online.includes('vidaMax:r.vidaMax'), 'vida máxima do convidado chega ao host');
-assert(Math.round(912 * 0.15) === 137, '15% da vida máxima 912 = escudo 137');
-assert(Math.round(1312 * 0.15) === 197, '15% da vida máxima 1312 = escudo 197');
 
 /* Avaliar sob pressão: até 3 usos, 2º sempre no mais forte */
 for (const trecho of ['e.avaliacaoUsos = 0', 'e.avaliacaoLiberados = 1',
@@ -187,10 +192,10 @@ for (const trecho of ['e.avaliacaoUsos = 0', 'e.avaliacaoLiberados = 1',
                       'function reiRegistrarDanoPressao',
                       'var limiares = [0.70, 0.40]',
                       'soma >= e.maxHp * 0.10',
-                      'var criterio = uso === 2 ? "forte" : "dano"',
+                      'criterio = uso === 2 ? "forte" : "dano"',
                       'O REI SE SENTE PRESSIONADO!',
                       'o mais forte do time',
-                      'Avaliar " + e.avaliacao.uso + "/3"',
+                      '"Avaliar " + (e.avaliacao.uso || "?") + "/3 em "',
                       'até 3 usos por luta',
                       'recarga curta de 6 segundos']) {
   assert(html.includes(trecho), 'avaliar sob pressão presente: ' + trecho);
