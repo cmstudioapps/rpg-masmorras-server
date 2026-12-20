@@ -41,6 +41,20 @@ const srv = subirServidor(PORTA, { RPG_CONVITE_TTL_MS: '900', RPG_CONVITE_COOLDO
   bia.enviar({ type: 'presenca', x: 340, y: 260, anim: 'andando', direcao: 0.5 });
   msg = await ana.esperar('presenca', m => m.jogadores.some(j => j.token === 'bia' && j.x === 340));
   assert(msg.jogadores[0].anim === 'andando', 'movimento da Bia chega pra Ana no broadcast');
+  // tropa chamada no lobby aparece pros outros (Caio, 2026-12-20):
+  // teto 8 no servidor, e dispensar (lista vazia) apaga pros outros
+  const muitos = Array.from({ length: 12 }, (_, i) => ({
+    id: 'sv' + i, t: 'recruta', x: 300 + i * 10, y: 280, f: 0, w: 0,
+    b: 0, r: 20, swing: 0, hp: 50, maxHp: 50 }));
+  bia.enviar({ type: 'presenca', x: 340, y: 260, servos: muitos });
+  msg = await ana.esperar('presenca', m =>
+    m.jogadores.some(j => j.token === 'bia' && Array.isArray(j.servos) && j.servos.length));
+  assert(msg.jogadores.find(j => j.token === 'bia').servos.length === 8,
+    'servos chamados da Bia chegam pra Ana com teto de 8');
+  bia.enviar({ type: 'presenca', x: 340, y: 260, servos: [] });
+  msg = await ana.esperar('presenca', m =>
+    m.jogadores.some(j => j.token === 'bia' && Array.isArray(j.servos) && !j.servos.length));
+  assert(true, 'dispensar a tropa manda lista vazia (apaga os fantasmas)');
   ana.limparBuffer();
   await ana.naoRecebe('presenca', 350); // ninguém mudou: nada é reenviado
 

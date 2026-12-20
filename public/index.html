@@ -3926,16 +3926,26 @@ function equipSpellToSlot(spellId, slot){
   player.spell = spellId;
   updateHUD();
 }
-function learnSpellToSlot(spellId){
+function learnSpellToSlot(spellId, slot){
   ensureSpellSlots();
-  var empty = player.spellSlots.findIndex(function(x){ return !x; });
-  equipSpellToSlot(spellId, empty >= 0 ? empty : player.activeSlot);
+  /* aprende DIRETO no slot mirado (o que o jogador tocou): antes caía
+   * sempre no primeiro vazio/ativo e parecia que só o slot 1 existia */
+  if (slot === undefined || slot === null || slot < 0 || slot > 2){
+    var empty = player.spellSlots.findIndex(function(x){ return !x; });
+    slot = empty >= 0 ? empty : player.activeSlot;
+  }
+  equipSpellToSlot(spellId, slot);
 }
-function openGrimorio(){
+function openGrimorio(manterAlvo){
   state = "panel";
   ensureSpellSlots();
   if (!grimSelected || !SPELLS[grimSelected]) grimSelected = player.spell;
-  grimSlotTarget = player.activeSlot;
+  /* BUG (Caio, 2026-12-20): clicar no slot 2/3 chamava openGrimorio(),
+   * que resetava o alvo pro slot ativo (quase sempre o 1) — equipar/
+   * aprender só tinha opção no slot 1. Reabrir a mesa pelo clique no
+   * slot PRESERVA o alvo; abrir do zero mira no slot em uso. */
+  if (!manterAlvo || grimSlotTarget < 0 || grimSlotTarget > 2)
+    grimSlotTarget = player.activeSlot;
   var manaLvl = player.manaLevel, manaNow = manaStats(manaLvl);
   var manaNext = manaLvl < 5 ? manaStats(manaLvl + 1) : null;
   var manaCost = upgradeCost("mana", null, manaLvl);
@@ -3993,7 +4003,8 @@ function openGrimorio(){
       (known
         ? '<button data-equip-spell="' + id + '">Equipar no slot ' + (grimSlotTarget + 1) + "</button>"
         : '<button data-learn="' + id + '"' + (canAfford(base.cost) ? "" : " disabled") + ">" +
-          (!touchMode ? "Aprender" : canAfford(base.cost) ? "APRENDER AGORA" :
+          (!touchMode ? "Aprender no slot " + (grimSlotTarget + 1)
+            : canAfford(base.cost) ? "APRENDER NO SLOT " + (grimSlotTarget + 1) :
             missingText(base.cost).replace(/\.$/, "")) + "</button>") +
       (known && next
         ? '<button class="upgrade-btn" data-upgrade-spell="' + id + '"' +
@@ -4009,14 +4020,15 @@ function openGrimorio(){
     slots += '<button class="spell-slot' + (grimSlotTarget === si ? " target" : "") +
       (player.activeSlot === si ? " active" : "") + '" data-slot="' + si + '">' +
       "<small>SLOT " + (si + 1) + (touchMode ? "" : " · " + esc(keyLabel("spell" + (si + 1)))) +
-      (player.activeSlot === si ? " · em uso" : "") + "</small>" +
+      (player.activeSlot === si ? " · em uso" : "") +
+      (grimSlotTarget === si ? " · mirando" : "") + "</small>" +
       (sid ? '<span class="slot-art">' + SPELL_ART[sid] + "</span><b>" + SPELLS[sid].name +
              " Nv " + spellLevel(sid) + "</b>"
            : "<b class='empty'>vazio</b>") + "</button>";
   }
   showPanel(panelHead("Mesa de Magias",
-    touchMode ? "Toca numa magia: demonstração e receita. Verde é o que tu já tem, vermelho é o que falta."
-      : "Clique numa magia pra ver o Tony demonstrar. Equipe até 3 nos slots e conjure direto com " +
+    touchMode ? "Toca num SLOT (1, 2 ou 3) pra mirar nele, depois toca na magia: aprender/equipar vai pra esse slot. Verde é o que tu já tem, vermelho é o que falta."
+      : "Clique num SLOT (1, 2 ou 3) pra mirar nele e depois na magia: aprender/equipar vai pra esse slot. Equipe até 3 e conjure direto com " +
     keyLabel("spell1") + ", " + keyLabel("spell2") + " e " + keyLabel("spell3") +
     " (ou MAGIA 1/2/3 no celular). Levantar Servo também sai direto no <b>" +
     esc(keyLabel("servo")) + "</b> perto do cadáver (botão LEVANTAR no celular), mesmo sem slot. Sem cooldown: só mana.") +
@@ -4053,7 +4065,7 @@ function openGrimorio(){
       var sid2 = player.spellSlots[grimSlotTarget];
       if (sid2) grimSelected = sid2;
       grimPreviewLevel = null;
-      openGrimorio();
+      openGrimorio(true); /* preserva o slot mirado */
     });
   });
   overlayPanel.querySelectorAll("[data-equip-spell]").forEach(function(b){
@@ -4063,7 +4075,7 @@ function openGrimorio(){
       SFX.equip();
       grimSelected = b.getAttribute("data-equip-spell");
       grimPreviewLevel = null;
-      openGrimorio();
+      openGrimorio(true); /* preserva o slot mirado */
     });
   });
   overlayPanel.querySelectorAll("[data-learn]").forEach(function(b){
@@ -4075,12 +4087,12 @@ function openGrimorio(){
       player.spells[id] = true;
       if (!player.spellLevels[id]) player.spellLevels[id] = 1;
       saveProgression();
-      learnSpellToSlot(id);
+      learnSpellToSlot(id, grimSlotTarget);
       SFX.learn(); updateHUD();
       lightColumn(STATIONS[2].x, STATIONS[2].y, SPELLS[id].color);
       burst(STATIONS[2].x, STATIONS[2].y - 24, SPELLS[id].color, 36, 240);
       grimSelected = id; grimPreviewLevel = null;
-      openGrimorio();
+      openGrimorio(true); /* preserva o slot mirado */
       floater(player.x, player.y - 56, SPELLS[id].name + " aprendida!", "#b78cff", 20);
     });
   });
@@ -14255,6 +14267,6 @@ updateHUD();
 updateObjective();
 requestAnimationFrame(frame);
 </script>
-<script src="online.js?v=20261220g"></script>
+<script src="online.js?v=20261220j"></script>
 </body>
 </html>

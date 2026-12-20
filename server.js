@@ -30,6 +30,7 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const zlib = require('zlib');
+const os = require('os');
 const { WebSocketServer, WebSocket } = require('ws');
 const Database = require('better-sqlite3');
 
@@ -456,8 +457,60 @@ function aceitaGzip(req) {
   return typeof ae === 'string' && /\bgzip\b/.test(ae);
 }
 
+
+/* Servidor local sem adivinhar IP (Caio, 2026-12-20): ao subir, o
+ * servidor anuncia os endereços da rede de casa no console; e quem já
+ * está na rede (host local/privado) pode pedir a lista em
+ * GET /api/rede-local pra tela mostrar o endereço de compartilhar.
+ * Pedido vindo pelo túnel (Host público) NÃO recebe: o IP da rede de
+ * casa não é assunto da internet. */
+function ehIpPrivadoOuLocal(ip) {
+  const v = String(ip || '').replace(/^::ffff:/, '');
+  if (v === '::1' || v === 'localhost') return true;
+  const m = /^(\d{1,3})\.(\d{1,3})\./.exec(v);
+  if (!m) return false;
+  const a = Number(m[1]), b = Number(m[2]);
+  return a === 10 || a === 127 || (a === 192 && b === 168) ||
+    (a === 172 && b >= 16 && b <= 31) || (a === 169 && b === 254) ||
+    (a === 100 && b >= 64 && b <= 127);
+}
+function enderecosRedeLocal() {
+  const lista = [];
+  for (const ifaces of Object.values(os.networkInterfaces())) {
+    for (const iface of ifaces || []) {
+      if (iface.family === 'IPv4' && !iface.internal &&
+          ehIpPrivadoOuLocal(iface.address))
+        lista.push(`http://${iface.address}:${PORT}/`);
+    }
+  }
+  return [...new Set(lista)];
+}
+function pedidoEhDaRedeLocal(req) {
+  const host = String(req.headers.host || '').split(':')[0].toLowerCase();
+  const hostLocal = host === 'localhost' || host.endsWith('.local') ||
+    ehIpPrivadoOuLocal(host);
+  return hostLocal && ehIpPrivadoOuLocal(req.socket.remoteAddress);
+}
+
 const server = http.createServer((req, res) => {
   const url = new URL(req.url, 'http://localhost');
+  // Servidor local na rede de casa (Caio, 2026-12-20): a página pode
+  // estar em outra origem (oficial ou outro aparelho) e trocar pra cá
+  // nas configs. CORS libera a API; autenticação continua por token
+  // no header, sem cookie, então liberar origem não vaza sessão.
+  if (url.pathname.startsWith('/api/') || url.pathname === '/saude') {
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, OPTIONS');
+    if (req.method === 'OPTIONS') { res.writeHead(204); return res.end(); }
+  }
+  if (url.pathname === '/api/rede-local') {
+    if (!pedidoEhDaRedeLocal(req))
+      return enviarJson(res, 403, { ok: false,
+        erro: 'Endereço da rede local só pra quem já está nela.' });
+    return enviarJson(res, 200, { ok: true, porta: PORT,
+      enderecos: enderecosRedeLocal() });
+  }
   if (url.pathname.startsWith('/api/')) { tratarApi(req, res, url); return; }
   if (url.pathname === '/saude') {
     return enviarJson(res, 200, { ok: true, servico: 'rpg-masmorras-online',
@@ -553,6 +606,10 @@ function presencaPublica(j) {
   if (j.anim) p.anim = j.anim;
   if (j.vx !== null) p.vx = j.vx;
   if (j.vy !== null) p.vy = j.vy;
+  // tropa chamada no lobby: até 8 servos visíveis pros outros (Caio,
+  // 2026-12-20). Lista vazia VAI junto: é ela que apaga os fantasmas
+  // quando o dono dispensa — omitir deixava a tropa fantasma na tela.
+  if (!j.instanciaId && !j.dueloId) p.servos = Array.isArray(j.servos) ? j.servos : [];
   return p;
 }
 function marcarMudanca(j) {
@@ -781,7 +838,7 @@ function responderConviteDuelo(j, aceito) {
   duelos.set(duelo.id, duelo);
   // convites pendentes dos dois (time e duelo) caem: arena não espera lobby
   for (const m of [de, j]) {
-    m.dueloId = duelo.id;
+    m.dueloId = duelo.id; m.servos = []; // tropa do lobby não vaza pra arena
     m.morto = false;
     convites.delete(m.token);
     cancelarConvitesDueloDe(m, null);
@@ -843,7 +900,7 @@ function expirarConvitesDuelo() {
 // ------------------------------------------------------- portal/instância
 function entrarNaInstancia(j, inst, puxadoPor) {
   cancelarConvitesDueloDe(j, `${j.nome} entrou no portal e o chamado de duelo caiu.`);
-  j.instanciaId = inst.id;
+  j.instanciaId = inst.id; j.servos = []; // tropa do lobby não vaza pra masmorra
   j.morto = false;
   inst.membros.set(j.token, ++seqGlobal);
   marcarMudanca(j);
@@ -1129,6 +1186,27 @@ function aplicarPresenca(j, msg) {
     const d = numeroFinito(msg.direcao);
     j.direcao = d !== null ? d : textoCurto(msg.direcao, j.direcao);
   }
+  if (msg.servos !== undefined) {
+    // só no lobby (sem instância/duelo) e teto 8: presença não vira
+    // canal pra despejar exército inteiro no broadcast de todo mundo
+    if (!j.instanciaId && !j.dueloId && Array.isArray(msg.servos)) {
+      j.servos = msg.servos.slice(0, 8).map(sv => {
+        if (!sv || typeof sv !== 'object') return null;
+        const x = numeroFinito(sv.x), y = numeroFinito(sv.y);
+        if (x === null || y === null) return null;
+        return { id: textoCurto(sv.id, ''), t: textoCurto(sv.t, 'recruta'),
+          x: clamp(x, -100000, 100000), y: clamp(y, -100000, 100000),
+          f: clamp(numeroFinito(sv.f) ?? 0, -10, 10),
+          w: clamp(numeroFinito(sv.w) ?? 0, 0, 1000),
+          b: sv.b ? 1 : 0, r: clamp(numeroFinito(sv.r) ?? 20, 4, 90),
+          swing: clamp(numeroFinito(sv.swing) ?? 0, 0, 2),
+          hp: clamp(Math.round(numeroFinito(sv.hp) ?? 1), 0, 999999),
+          maxHp: clamp(Math.round(numeroFinito(sv.maxHp) ?? 1), 1, 999999) };
+      }).filter(Boolean);
+    } else {
+      j.servos = [];
+    }
+  }
   // sala é do servidor (lobby/instância): cliente não se teleporta por presença
   marcarMudanca(j);
 }
@@ -1194,7 +1272,7 @@ wss.on('connection', (ws, req) => {
     }
     jogador = { token: s.key, nome: s.username, ws, x: 480, y: 430, vx: null, vy: null,
       ambiente: 'lobby', nivel: 1, skin: 'padrao', direcao: null, anim: 'parado',
-      morto: false, timeId: null, instanciaId: null, dueloId: null, versao: 0, retrato: '',
+      morto: false, timeId: null, instanciaId: null, dueloId: null, servos: [], versao: 0, retrato: '',
       enviadas: new Map() };
     jogadores.set(jogador.token, jogador);
     if (presencaInicial && typeof presencaInicial === 'object') aplicarPresenca(jogador, presencaInicial);
@@ -1297,6 +1375,8 @@ setInterval(() => {
 if (require.main === module) {
   server.listen(PORT, HOST, () => {
     console.log(`RPG de Masmorras online ouvindo em http://${HOST}:${PORT} (saúde: /saude, banco: ${DB_FILE})`);
+    for (const endereco of enderecosRedeLocal())
+      console.log(`[rede local] Amigos na mesma Wi-Fi entram por: ${endereco}`);
   });
   let encerrando = false;
   for (const sinal of ['SIGTERM', 'SIGINT']) {
@@ -1312,4 +1392,4 @@ if (require.main === module) {
     });
   }
 }
-module.exports = { server, wss, db, DB_FILE, LEGACY_JSON, jogadores, times, instancias, duelos };
+module.exports = { server, wss, db, DB_FILE, LEGACY_JSON, jogadores, times, instancias, duelos, enderecosRedeLocal, ehIpPrivadoOuLocal };

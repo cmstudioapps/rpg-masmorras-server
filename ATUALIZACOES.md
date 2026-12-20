@@ -7,6 +7,124 @@ mudança, não só o que foi feito.
 
 ---
 
+## 2026-12-20 (parte 4) — servidor local sem pedir IP
+
+Correção de UX do Caio logo depois da parte 3: "ao alternar pro server
+local ele pergunta o ip ao usuario, o jogador vai ficar perdido".
+Verdade — o campo de IP era o caminho principal. Agora ninguém precisa
+saber IP:
+
+- **Página aberta pelo endereço local já é o servidor local.** IP da
+  rede, nome `.local` ou localhost são detectados sozinhos
+  (`onlPaginaEhLocal`), sem perguntar nada; login e pause mostram
+  "Você está no servidor local desta rede" e o endereço pra amigo da
+  mesma Wi-Fi abrir, com botão de copiar. Host que abriu por localhost
+  recebe o endereço de verdade da rede via `GET /api/rede-local` —
+  rota que só responde pra quem já está na rede (Host local/privado);
+  pedido pelo túnel, com Host público, toma 403: o IP da casa não é
+  assunto da internet.
+- **Na página oficial, caminho guiado.** Uma frase explica o que é
+  servidor local, 2 passos dizem onde o endereço aparece (tela de
+  login/pause do computador que roda o jogo) e, se já houve um servidor
+  local neste aparelho, um botão abre ele direto. Trocar é navegar pro
+  endereço do outro servidor — a conta é de cada um e a sessão é por
+  origem, então nada vaza entre eles.
+- **IP digitado virou avançado**, fechado por padrão, com ajuda de onde
+  copiar o endereço. Endereço digitado pede um segundo toque depois de
+  mostrar o que conferir (mesma Wi-Fi, jogo rodando lá, endereço da
+  tela dele), porque navegar pra endereço morto não tem como avisar
+  depois. Página oficial não sonda a rede de casa — o navegador
+  bloqueia — então ela navega direto e a detecção assume do outro lado.
+- **Servidor anuncia ao subir**: o console imprime
+  `[rede local] Amigos na mesma Wi-Fi entram por: http://<ip>:8090/`
+  pra cada endereço privado da máquina.
+- Falha de login no servidor local agora diz o que conferir, em vez do
+  "confere a conexão" genérico.
+
+Provado: `test/servidor-local.js` no `npm test` (lista só pra rede
+local, 403 pro Host público) e E2E Chromium PC + mobile 915×412
+(oficial guiado sem IP à vista, botão da última vez navega, página
+local detecta sozinha, login local conecta, avançado com endereço
+morto explica antes de abrir). Cache-bust `online.js?v=20261220j`.
+
+---
+
+## 2026-12-20 (parte 3) — call pros dois lados, magia nos 3 slots, tropa visível e servidor local
+
+As 4 ordens que ficaram sem resposta quando o limite de 5 h bateu.
+Cada uma foi conferida no código antes de mexer (o md sozinho não
+basta) e provada com dois jogadores em Chromium real.
+
+### Call: só aparecia pra quem convidava
+
+**Causa:** a call esperava o microfone pra existir. Quem aceitava o
+convite ficava sem chip e sem par enquanto o prompt de permissão não
+resolvia; e se a oferta do outro chegava nesse meio-tempo, o par
+nascia `recvonly` — quando o mic era concedido, ninguém ligava a
+track nele, então o convidado ouvia (quando ouvia) mas nunca falava.
+Par que falhava (`failed`) também era fechado e nunca recriado.
+
+**Correção:** chip e pares nascem já, sem esperar permissão (ouvir o
+time não depende de mic); a m-line nasce sempre `sendrecv` e o
+microfone entra depois via `replaceTrack`, sem renegociar; par que
+falha é recriado em 5 s; e um re-sync a cada 2 s cura qualquer sync
+perdido. Vale pro time e pro duelo.
+
+**Honestidade:** no ambiente de teste o UDP é bloqueado e o ICE não
+fecha nem num teste isolado de dois `RTCPeerConnection` — o E2E prova
+chip visível, sinalização `stable`, descrição remota e track de mic
+nos dois lados (convidou e convidada, time e arena). Áudio de verdade
+só o playtest com microfone confirma, como já estava registrado.
+
+### Mesa de Magias: só tinha opção no slot 1
+
+**Causa:** clicar no slot 2/3 chamava `openGrimorio()`, que resetava
+o slot mirado pro slot ativo — quase sempre o 1. E aprender ignorava
+o alvo, caindo no primeiro slot vazio.
+
+**Correção:** reabrir a mesa pelo clique no slot preserva o alvo; o
+slot mirado ganha "· mirando"; aprender e equipar dizem e vão pro
+slot mirado ("Aprender no slot 2", "APRENDER NO SLOT 3" no celular);
+o texto da mesa ensina a tocar no slot primeiro. Provado no desktop
+(aprender no 2, equipar no 3) e no celular deitado 915×412 (3 slots
+visíveis, alvo ≥ 40 px, nada cortado).
+
+### Tropa chamada aparece pra todo mundo no lobby
+
+Antes servo dos outros era invisível no lobby, chamado ou não. Agora
+quem chama a tropa transmite os servos visíveis na presença — **teto
+de 8 por dono** (o mesmo teto visual do dono), posição inteira a
+5 Hz, servidor sanitiza e corta em 8 mesmo se o cliente mandar 12.
+Dispensar manda lista vazia e apaga os fantasmas na hora (omitir a
+lista deixava a tropa fantasma na tela — pego no E2E). Guardada, nada
+é transmitido: lobby limpo e leve como antes. Desenho reusa os
+fantasmas da masmorra, com culling por câmera e contorno de aliado.
+Entrar em masmorra/duelo limpa a lista no servidor pra não vazar.
+
+### Configs: servidor do jogo x servidor local
+
+Nas configs (pause) e na tela de login dá pra alternar entre o
+**servidor do jogo (oficial)** e um **servidor local** na mesma rede
+(ex.: `192.168.0.10:8090`, porta 8090 assumida se omitida), pra jogar
+com amigos de casa sem depender do túnel. A escolha fica salva no
+aparelho; trocar volta pro login do servidor novo (a conta é de cada
+servidor). O servidor ganhou CORS na API (auth é por token no header,
+sem cookie) pra página de outra origem conseguir falar com ele.
+
+**Limite honesto:** página `https` não fala com servidor `http` local
+— o navegador bloqueia mixed content. Nesse caso o caminho é abrir
+direto o endereço local no navegador (aí é a mesma origem e funciona
+inteiro); a UI avisa isso em português.
+
+### Carregamento conferido
+
+O gzip/ETag da parte 1 está no código e funcionando: `npm test`
+inteiro verde, incluindo `estatico-gzip` (index 742.347 → 201.356
+bytes, −73%, recarga 304 vazia, mp3 sem compressão). Cache-bust do
+`online.js` subiu pra `v=20261220i` — jogador recarrega a página.
+
+---
+
 ## 2026-12-20 (parte 2) — ping na tela, call de voz no time e lobby limpo
 
 ### Ping na tela
