@@ -7,6 +7,88 @@ mudança, não só o que foi feito.
 
 ---
 
+## 2026-12-20 (parte 6) — progresso sincroniza sozinho global <-> local
+
+Ordem do Caio, mesma leva da descoberta: sincronização natural, o
+jogo cuida sozinho. Como funciona pro jogador: **entra no servidor
+local com a mesma conta do servidor do jogo** — se a conta não existe
+lá, o servidor local confere a senha no global (server-to-server,
+https), traz o progresso inteiro e avisa na tela. Salvou jogando no
+local, volta pro global sozinho (debounce de 3 s); logou no local,
+puxa o que mudou no global. Conta local antiga liga na primeira
+entrada com a mesma senha.
+
+- **Identidade sem digitar nada técnico:** a senha que ele já digitou
+  no login local é a prova. O global emite um token de sincronização
+  só daquela conta (`POST /api/sync/autorizar`); no global fica só o
+  hash do token, no servidor local fica o token (confiança de jogar
+  na casa do amigo — quem opera o local guarda esse token).
+- **Conflito sem duplicar:** compare-and-swap pelo hash da última
+  base combinada (`PUT /api/sync/perfil` com `baseHash`, 409 se a
+  base envelheceu). Mudou nos dois lados desde a base: vale o
+  global, a cópia local é arquivada em `legados`
+  (`sync-conflito:<conta>:<ts>`) e o jogador é avisado no login e na
+  hora se estiver online. Nunca mistura os dois perfis — misturar
+  item é duplicar item. Gasto duplo (gastar nos dois lados) cai
+  nesse mesmo conflito: a segunda escrita não passa.
+- **Cheat, honesto:** o perfil já é montado pelo cliente e o dono da
+  conta já podia salvar perfil editado no global com a própria
+  sessão. O token de sync não abre poder novo: lê/escreve só o
+  perfil da própria conta, mesma validação de forma/tamanho, CAS e
+  rate limit. O que não dá pra garantir continua igual: sem
+  anti-cheat de verdade (servidor autoritativo), perfil editado pelo
+  próprio dono não é detectável — nem no global, nem via sync.
+- Global fora do ar não trava o login local: sincroniza depois, no
+  próximo save/login. `SERVIDOR_GLOBAL=0` desliga (é assim que o
+  próprio global roda nos testes; em produção o header
+  `x-masmorras-sync` impede recursão).
+
+Provado: `test/sincronizacao.js` no `npm test`, com dois servidores
+de verdade — importar conta/progresso, ganho local voltando pro
+global, conflito 300 vs 999 valendo o global com aviso, CAS 409 e
+token inventado 401. Cache-bust segue `online.js?v=20261220k`.
+
+---
+
+## 2026-12-20 (parte 5) — o jogo se anuncia na rede: masmorras.local
+
+Ordem do Caio: "o jogo n deveria ja detectar quem ta mesma rede e
+conectalos sozinho n?" Deveria — dentro do que o navegador permite.
+Página `https` não sonda a rede de casa (o navegador bloqueia) e
+JavaScript nenhum escuta anúncio de rede. Então a descoberta mora no
+servidor, sem dependência nova:
+
+- **Nome fixo na rede (mDNS puro, via `dgram`).** O servidor responde
+  por **masmorras.local** (e anuncia o serviço `_masmorras._tcp`).
+  Windows, macOS/iOS e Linux com Avahi resolvem `.local` sem instalar
+  nada. Se outro servidor já usa o nome, este vira `masmorras-2.local`
+  sozinho. Android/Chrome em geral **não** resolve `.local` — por
+  isso o endereço com IP continua na tela de quem hospeda, e a UI diz
+  isso em português simples.
+- **Botão "PROCURAR SERVIDOR NESTA REDE"** na tela oficial: abre
+  `masmorras.local:8090` direto (1º toque avisa o que vai abrir; se
+  der página de erro, a explicação já estava na tela). Caindo no
+  servidor local, a detecção automática assume, como antes.
+- **Servidores se enxergam (broadcast UDP).** Cada servidor anuncia
+  presença na rede a cada 5 s e escuta os outros; quem já está num
+  servidor local vê "Outros servidores encontrados nesta rede" com
+  botão de um toque pra entrar em cada um (nome do computador +
+  quantos jogadores). `/api/rede-local` ganhou `nomeLocal`,
+  `enderecoNome` e `vizinhos` — e segue 403 pro Host público: IP da
+  casa não vaza pra internet. `DESCOBERTA=0` desliga os anúncios.
+- Console ao subir imprime também o nome fixo da rede.
+
+Provado: `test/descoberta-rede.js` no `npm test` (pacote mDNS montado
+e lido de volta, `/api/rede-local` com nome/vizinhos) e E2E Chromium
+PC + mobile 915×412 (botão procurar, aviso antes de navegar, vizinho
+com botão de um toque, sem corte). **Ressalva honesta:** a VM de
+teste bloqueia UDP (EPERM), então mDNS/broadcast ao vivo não foram
+provados aqui — só o pacote e a tela. A prova de verdade é na rede
+do Caio: subir o servidor e abrir `masmorras.local:8090` de outro
+aparelho. Cache-bust `online.js?v=20261220k`.
+
+---
+
 ## 2026-12-20 (parte 4) — servidor local sem pedir IP
 
 Correção de UX do Caio logo depois da parte 3: "ao alternar pro server

@@ -31,6 +31,7 @@ const path = require('path');
 const crypto = require('crypto');
 const zlib = require('zlib');
 const os = require('os');
+const dgram = require('dgram');
 const { WebSocketServer, WebSocket } = require('ws');
 const Database = require('better-sqlite3');
 
@@ -89,6 +90,19 @@ db.exec(`
     perfil TEXT NOT NULL
   );
   CREATE TABLE IF NOT EXISTS meta (chave TEXT PRIMARY KEY, valor TEXT NOT NULL);
+  CREATE TABLE IF NOT EXISTS sync_tokens (
+    token_hash   TEXT PRIMARY KEY,              -- só o hash; o token puro vai uma vez pro servidor local
+    username_key TEXT NOT NULL,
+    criado_em    TEXT NOT NULL,
+    ultimo_uso   TEXT
+  );
+  CREATE TABLE IF NOT EXISTS sincronizacao (
+    username_key TEXT PRIMARY KEY,              -- conta deste servidor ligada ao global
+    token        TEXT NOT NULL,                 -- token de sync emitido pelo global (só desta conta)
+    base_hash    TEXT NOT NULL,                 -- hash do perfil na última sincronização combinada
+    aviso        TEXT,                          -- recado pro jogador (conflito etc.), consumido no login
+    atualizado_em TEXT NOT NULL
+  );
   INSERT OR IGNORE INTO meta (chave, valor) VALUES ('schema', '1');
 `);
 const stmt = {
@@ -283,9 +297,243 @@ function ehPerfilNovo(valor) {
     && Object.values(valor).every(v => typeof v === 'string');
 }
 
+
+/* Sincronização natural global <-> local (Caio, 2026-12-20): jogador
+ * não faz nada. Entra no servidor local com a MESMA conta do global:
+ * se a conta não existe aqui, este servidor confere a senha no global
+ * (server-to-server, https), traz o progresso e guarda um token de
+ * sincronização só daquela conta. Depois, salvar aqui empurra pro
+ * global e logar aqui puxa o que mudou lá.
+ * Anti-duplicação/conflito: compare-and-swap por hash da última base
+ * combinada. Mudou nos dois lados desde a base = conflito: vale o
+ * global, a cópia local é arquivada em legados e o jogador é avisado.
+ * Nunca mistura os dois (misturar item é duplicar item).
+ * Cheat, honesto: o perfil já é montado pelo cliente e o dono da conta
+ * já pode salvar perfil editado no global com a própria sessão — o
+ * token de sync não abre poder novo: só lê/escreve o perfil da própria
+ * conta, com a mesma validação de forma/tamanho e CAS. Quem opera o
+ * servidor local guarda esse token (é a confiança de jogar na casa do
+ * amigo); no global fica só o hash, e trocar a senha não revoga —
+ * revogação é apagar de sync_tokens. */
+const SERVIDOR_GLOBAL = (process.env.SERVIDOR_GLOBAL ||
+  'https://rpg.caiomultiversando.com.br').replace(/\/$/, '');
+const SYNC_DEBOUNCE_MS = Number(process.env.SYNC_DEBOUNCE_MS || 3000);
+const hashTexto = t => crypto.createHash('sha256').update(String(t)).digest('hex');
+const hashPerfilTexto = texto => hashTexto(texto || 'null');
+const stmtSync = {
+  buscarLigacao: db.prepare('SELECT * FROM sincronizacao WHERE username_key = ?'),
+  salvarLigacao: db.prepare(`INSERT INTO sincronizacao
+      (username_key, token, base_hash, aviso, atualizado_em)
+      VALUES (@key, @token, @baseHash, @aviso, @agora)
+    ON CONFLICT(username_key) DO UPDATE SET token = excluded.token,
+      base_hash = excluded.base_hash, aviso = excluded.aviso,
+      atualizado_em = excluded.atualizado_em`),
+  atualizarBase: db.prepare(`UPDATE sincronizacao SET base_hash = @baseHash,
+      atualizado_em = @agora WHERE username_key = @key`),
+  guardarAviso: db.prepare('UPDATE sincronizacao SET aviso = @aviso WHERE username_key = @key'),
+  consumirAviso: db.prepare('UPDATE sincronizacao SET aviso = NULL WHERE username_key = @key'),
+  inserirToken: db.prepare(`INSERT INTO sync_tokens (token_hash, username_key, criado_em)
+      VALUES (@hash, @key, @agora)`),
+  buscarToken: db.prepare('SELECT * FROM sync_tokens WHERE token_hash = ?'),
+  usarToken: db.prepare('UPDATE sync_tokens SET ultimo_uso = @agora WHERE token_hash = @hash'),
+  podarTokens: db.prepare(`DELETE FROM sync_tokens WHERE username_key = @key AND token_hash NOT IN
+      (SELECT token_hash FROM sync_tokens WHERE username_key = @key
+       ORDER BY criado_em DESC LIMIT 5)`),
+};
+async function fetchGlobal(caminho, opcoes = {}) {
+  const ctrl = new AbortController();
+  const prazo = setTimeout(() => ctrl.abort(), 6000);
+  try {
+    const r = await fetch(SERVIDOR_GLOBAL + caminho, {
+      ...opcoes, signal: ctrl.signal,
+      headers: { 'Content-Type': 'application/json',
+        'x-masmorras-sync': '1', ...(opcoes.headers || {}) },
+    });
+    const dados = await r.json().catch(() => ({}));
+    return { status: r.status, dados };
+  } finally { clearTimeout(prazo); }
+}
+function perfilDaConta(conta) {
+  try {
+    const salvo = JSON.parse(conta.progresso);
+    return ehPerfilNovo(salvo) ? salvo : null;
+  } catch { return null; }
+}
+const syncTimers = new Map();
+function agendarSync(key) {
+  if (SERVIDOR_GLOBAL === '0') return;
+  clearTimeout(syncTimers.get(key));
+  syncTimers.set(key, setTimeout(() => {
+    syncTimers.delete(key);
+    sincronizarConta(key).catch(e =>
+      console.log('[sync] ' + key + ': ' + e.message));
+  }, SYNC_DEBOUNCE_MS).unref());
+}
+async function sincronizarConta(key) {
+  const ligacao = stmtSync.buscarLigacao.get(key);
+  const conta = stmt.buscarConta.get(key);
+  if (!ligacao || !conta) return { estado: 'sem-ligacao' };
+  const remoto = await fetchGlobal('/api/sync/perfil', {
+    headers: { Authorization: 'Bearer ' + ligacao.token } });
+  if (remoto.status === 401) return { estado: 'token-recusado' };
+  if (!remoto.dados.ok) return { estado: 'global-fora' };
+  const perfilLocal = perfilDaConta(conta);
+  const hashLocal = hashPerfilTexto(JSON.stringify(perfilLocal));
+  const hashRemoto = remoto.dados.hash;
+  const agora = new Date().toISOString();
+  if (hashLocal === hashRemoto) {
+    stmtSync.atualizarBase.run({ key, baseHash: hashLocal, agora });
+    return { estado: 'igual' };
+  }
+  if (hashRemoto === ligacao.base_hash) {
+    // só o local mudou: empurra com CAS na base combinada
+    const envio = await fetchGlobal('/api/sync/perfil', { method: 'PUT',
+      headers: { Authorization: 'Bearer ' + ligacao.token },
+      body: JSON.stringify({ perfil: perfilLocal, baseHash: ligacao.base_hash }) });
+    if (envio.dados.ok) {
+      stmtSync.atualizarBase.run({ key, baseHash: envio.dados.hash, agora });
+      return { estado: 'enviado' };
+    }
+    if (envio.status !== 409) return { estado: 'global-fora' };
+    // 409: alguém mexeu no global no meio do caminho -> conflito abaixo
+    return resolverConflitoSync(key, conta, envio.dados);
+  }
+  if (hashLocal === ligacao.base_hash) {
+    // só o global mudou: puxa
+    stmt.atualizarProgresso.run({ key,
+      progresso: JSON.stringify(remoto.dados.perfil), agora });
+    stmtSync.atualizarBase.run({ key, baseHash: hashRemoto, agora });
+    return { estado: 'recebido' };
+  }
+  return resolverConflitoSync(key, conta, remoto.dados);
+}
+function resolverConflitoSync(key, conta, remotoDados) {
+  const agora = new Date().toISOString();
+  const aviso = 'Teu progresso mudou no servidor do jogo e aqui ao ' +
+    'mesmo tempo, recruta. Valeu o do servidor do jogo; a cópia daqui ' +
+    'ficou guardada no servidor local.';
+  db.transaction(() => {
+    stmt.upsertLegadoMigracao.run({
+      token: 'sync-conflito:' + key + ':' + Date.now(),
+      perfil: conta.progresso });
+    stmt.atualizarProgresso.run({ key,
+      progresso: JSON.stringify(remotoDados.perfil), agora });
+    stmtSync.salvarLigacao.run({ key,
+      token: stmtSync.buscarLigacao.get(key).token,
+      baseHash: remotoDados.hash, aviso, agora });
+  })();
+  const jogador = typeof jogadores !== 'undefined' ? jogadores.get(key) : null;
+  if (jogador) aviso(jogador, aviso);
+  return { estado: 'conflito', aviso };
+}
+/* login local com conta que só existe no global: confere lá, traz tudo */
+async function importarContaDoGlobal(username, password) {
+  if (SERVIDOR_GLOBAL === '0') return null;
+  const login = await fetchGlobal('/api/login', { method: 'POST',
+    body: JSON.stringify({ username, password }) });
+  if (!login.dados.ok || !login.dados.session) return null;
+  const auth = { Authorization: 'Bearer ' + login.dados.session };
+  const [perfilResp, tokenResp] = await Promise.all([
+    fetchGlobal('/api/perfil', { headers: auth }),
+    fetchGlobal('/api/sync/autorizar', { method: 'POST', headers: auth, body: '{}' }),
+  ]);
+  if (!tokenResp.dados.ok || !tokenResp.dados.token) return null;
+  const perfil = perfilResp.dados.perfil || null;
+  const key = username.toLowerCase();
+  const salt = crypto.randomBytes(16).toString('hex');
+  const hash = await hashSenha(password, salt);
+  const agora = new Date().toISOString();
+  db.transaction(() => {
+    stmt.inserirConta.run({ key, username: login.dados.username || username,
+      salt, hash, agora });
+    stmt.atualizarProgresso.run({ key, progresso: JSON.stringify(perfil), agora });
+    stmtSync.salvarLigacao.run({ key, token: tokenResp.dados.token,
+      baseHash: hashPerfilTexto(JSON.stringify(perfil)),
+      aviso: 'Progresso trazido do servidor do jogo, recruta. ' +
+        'O que ganhar aqui volta pra lá sozinho.', agora });
+  })();
+  return stmt.buscarConta.get(key);
+}
+/* conta local antiga sem ligação: liga na primeira entrada com a
+ * mesma senha do global e reconcilia sem misturar */
+async function ligarContaAoGlobal(username, password) {
+  const key = username.toLowerCase();
+  if (SERVIDOR_GLOBAL === '0' || stmtSync.buscarLigacao.get(key)) return;
+  const login = await fetchGlobal('/api/login', { method: 'POST',
+    body: JSON.stringify({ username, password }) });
+  if (!login.dados.ok || !login.dados.session) return;
+  const auth = { Authorization: 'Bearer ' + login.dados.session };
+  const [perfilResp, tokenResp] = await Promise.all([
+    fetchGlobal('/api/perfil', { headers: auth }),
+    fetchGlobal('/api/sync/autorizar', { method: 'POST', headers: auth, body: '{}' }),
+  ]);
+  if (!tokenResp.dados.ok || !tokenResp.dados.token) return;
+  const conta = stmt.buscarConta.get(key);
+  const perfilLocal = perfilDaConta(conta);
+  const perfilRemoto = perfilResp.dados.perfil || null;
+  const hashLocal = hashPerfilTexto(JSON.stringify(perfilLocal));
+  const hashRemoto = hashPerfilTexto(JSON.stringify(perfilRemoto));
+  const agora = new Date().toISOString();
+  if (perfilLocal === null || hashLocal === hashRemoto) {
+    db.transaction(() => {
+      if (perfilLocal === null)
+        stmt.atualizarProgresso.run({ key,
+          progresso: JSON.stringify(perfilRemoto), agora });
+      stmtSync.salvarLigacao.run({ key, token: tokenResp.dados.token,
+        baseHash: hashRemoto,
+        aviso: 'Conta ligada ao servidor do jogo, recruta: progresso ' +
+          'sincroniza sozinho dos dois lados.', agora });
+    })();
+  } else {
+    // os dois têm progresso diferente: vale o global, local arquivado
+    stmtSync.salvarLigacao.run({ key, token: tokenResp.dados.token,
+      baseHash: hashLocal, aviso: null, agora });
+    resolverConflitoSync(key, conta, { perfil: perfilRemoto, hash: hashRemoto });
+  }
+}
+
 async function tratarApi(req, res, url) {
   const rota = url.pathname;
   try {
+    if (rota === '/api/sync/autorizar' && req.method === 'POST') {
+      const s = sessaoValida(tokenBearer(req));
+      if (!s) return enviarJson(res, 401, { ok: false, erro: 'Sessão expirada. Entre de novo.' });
+      const token = crypto.randomBytes(32).toString('hex');
+      const agora = new Date().toISOString();
+      stmtSync.inserirToken.run({ hash: hashTexto(token), key: s.key, agora });
+      stmtSync.podarTokens.run({ key: s.key });
+      return enviarJson(res, 200, { ok: true, token });
+    }
+    if (rota === '/api/sync/perfil') {
+      const registro = stmtSync.buscarToken.get(hashTexto(tokenBearer(req)));
+      if (!registro) return enviarJson(res, 401, { ok: false, erro: 'Token de sincronização inválido.' });
+      stmtSync.usarToken.run({ hash: registro.token_hash, agora: new Date().toISOString() });
+      const conta = stmt.buscarConta.get(registro.username_key);
+      if (!conta) return enviarJson(res, 401, { ok: false, erro: 'Conta não encontrada.' });
+      const perfilAtual = perfilDaConta(conta);
+      const hashAtual = hashPerfilTexto(JSON.stringify(perfilAtual));
+      if (req.method === 'GET')
+        return enviarJson(res, 200, { ok: true, perfil: perfilAtual, hash: hashAtual });
+      if (req.method === 'PUT') {
+        if (perfilLimitado(registro.username_key))
+          return enviarJson(res, 429, { ok: false, erro: 'Sincronizando rápido demais.' });
+        let dados;
+        try { dados = await lerJson(req, PERFIL_MAX_BYTES + 64 * 1024); }
+        catch (e) { return enviarJson(res, e.status === 413 ? 413 : 400,
+          { ok: false, erro: 'Pedido inválido.' }); }
+        const invalido = validarPerfil(dados && dados.perfil);
+        if (invalido) return enviarJson(res, 400, { ok: false, erro: invalido });
+        if (dados.baseHash !== hashAtual)
+          return enviarJson(res, 409, { ok: false, erro: 'conflito',
+            perfil: perfilAtual, hash: hashAtual });
+        const agora = new Date().toISOString();
+        stmt.atualizarProgresso.run({ key: registro.username_key,
+          progresso: JSON.stringify(dados.perfil), agora });
+        return enviarJson(res, 200, { ok: true,
+          hash: hashPerfilTexto(JSON.stringify(dados.perfil)), atualizadoEm: agora });
+      }
+      return enviarJson(res, 405, { ok: false, erro: 'Método não permitido.' });
+    }
     if (rota === '/api/eu') {
       if (req.method !== 'GET') return enviarJson(res, 405, { ok: false, erro: 'Método não permitido.' });
       const s = sessaoValida(tokenBearer(req));
@@ -334,6 +582,7 @@ async function tratarApi(req, res, url) {
             stmt.arquivarLegado.run({ token: 'conta:' + s.key, perfil: conta.progresso });
           stmt.atualizarProgresso.run({ key: s.key, progresso: JSON.stringify(dados.perfil), agora });
         })();
+        agendarSync(s.key);
         return enviarJson(res, 200, { ok: true, atualizadoEm: agora });
       }
       return enviarJson(res, 405, { ok: false, erro: 'Método não permitido.' });
@@ -382,13 +631,31 @@ async function tratarApi(req, res, url) {
       }
 
       // login: roda o scrypt mesmo se o usuário não existe, pra não vazar quem tem conta
-      const conta = stmt.buscarConta.get(key);
+      let conta = stmt.buscarConta.get(key);
+      const pedidoSync = req.headers['x-masmorras-sync'] === '1';
+      if (!conta && !pedidoSync) {
+        // conta só existe no global? traz ela pra cá com o progresso
+        try { conta = await importarContaDoGlobal(username, password); }
+        catch (e) { console.log('[sync] importar ' + key + ': ' + e.message); }
+      }
       const hash = await hashSenha(password, conta ? conta.salt : DUMMY_SALT);
       const esperado = Buffer.from(conta ? conta.hash : DUMMY_HASH, 'hex');
       const obtido = Buffer.from(hash, 'hex');
       const ok = !!conta && esperado.length === obtido.length && crypto.timingSafeEqual(esperado, obtido);
       if (!ok) return enviarJson(res, 401, { ok: false, erro: 'Usuário ou senha incorretos.' });
-      return enviarJson(res, 200, { ok: true, username: conta.username, session: criarSessao(key, conta.username) });
+      if (!pedidoSync) {
+        // liga/reconcilia com o global sem travar a entrada se ele cair
+        try {
+          await ligarContaAoGlobal(username, password);
+          if (stmtSync.buscarLigacao.get(key)) await sincronizarConta(key);
+        } catch (e) { console.log('[sync] login ' + key + ': ' + e.message); }
+      }
+      const ligacao = stmtSync.buscarLigacao.get(key);
+      const avisoSync = ligacao && ligacao.aviso ? ligacao.aviso : null;
+      if (avisoSync) stmtSync.consumirAviso.run({ key });
+      return enviarJson(res, 200, { ok: true, username: conta.username,
+        session: criarSessao(key, conta.username),
+        sincronizacao: { ligado: !!ligacao, aviso: avisoSync } });
     }
 
     return enviarJson(res, 404, { ok: false, erro: 'Rota não encontrada.' });
@@ -474,16 +741,232 @@ function ehIpPrivadoOuLocal(ip) {
     (a === 172 && b >= 16 && b <= 31) || (a === 169 && b === 254) ||
     (a === 100 && b >= 64 && b <= 127);
 }
-function enderecosRedeLocal() {
+function ipsRedeLocal() {
   const lista = [];
   for (const ifaces of Object.values(os.networkInterfaces())) {
     for (const iface of ifaces || []) {
       if (iface.family === 'IPv4' && !iface.internal &&
           ehIpPrivadoOuLocal(iface.address))
-        lista.push(`http://${iface.address}:${PORT}/`);
+        lista.push(iface.address);
     }
   }
+  // MASMORRAS_IP força o endereço anunciado (rede estranha/teste)
+  if (process.env.MASMORRAS_IP && ehIpPrivadoOuLocal(process.env.MASMORRAS_IP))
+    lista.push(process.env.MASMORRAS_IP);
   return [...new Set(lista)];
+}
+function enderecosRedeLocal() {
+  return ipsRedeLocal().map(ip => `http://${ip}:${PORT}/`);
+}
+
+/* Descoberta automática na rede (Caio, 2026-12-20): "o jogo n deveria
+ * ja detectar quem ta mesma rede e conectalos sozinho n?"
+ * O que o navegador permite de verdade: página https NÃO sonda a rede
+ * de casa (mixed content + Private Network Access), e navegador nenhum
+ * escuta broadcast/mDNS por JavaScript. Então a descoberta mora no
+ * servidor, em duas frentes sem dependência nova:
+ *  1) mDNS (dgram puro): o servidor responde pelo nome fixo
+ *     masmorras.local na rede — Windows/macOS/iOS e Linux com Avahi
+ *     resolvem .local sem instalar nada; Android/Chrome em geral NÃO
+ *     resolve .local, por isso o endereço com IP continua na tela.
+ *     Se outro servidor já usa o nome, este vira masmorras-2.local etc.
+ *  2) Broadcast UDP entre servidores: cada servidor anuncia presença
+ *     na rede e escuta os outros; quem já abriu um servidor local vê
+ *     os vizinhos na tela (via /api/rede-local, que segue 403 pro
+ *     túnel — IP da casa não vaza pra internet).
+ * DESCOBERTA=0 desliga os dois (testes/ambientes sem rede). */
+const DESCOBERTA_LIGADA = process.env.DESCOBERTA !== '0';
+const MDNS_PORTA = Number(process.env.MDNS_PORT || 5353);
+const MDNS_GRUPO = '224.0.0.251';
+const BROADCAST_PORTA = Number(process.env.DESCOBERTA_PORT || 48090);
+const descobertaId = crypto.randomBytes(6).toString('hex');
+let nomeLocalBase = 'masmorras';
+let nomeLocalSufixo = 1;
+const nomeLocal = () =>
+  (nomeLocalSufixo > 1 ? `${nomeLocalBase}-${nomeLocalSufixo}` : nomeLocalBase) + '.local';
+const vizinhosRede = new Map(); // id -> { nome, endereco, jogadores, vistoEm }
+function vizinhosAtivos() {
+  const agora = Date.now();
+  const lista = [];
+  for (const [id, v] of vizinhosRede) {
+    if (agora - v.vistoEm > 16000) { vizinhosRede.delete(id); continue; }
+    lista.push({ nome: v.nome, endereco: v.endereco, jogadores: v.jogadores });
+  }
+  return lista;
+}
+/* --- mDNS mínimo: só o que o jogo precisa (A, PTR, SRV, TXT) --- */
+function mdnsCodificarNome(nome) {
+  const partes = [];
+  for (const rotulo of String(nome).replace(/\.$/, '').split('.')) {
+    const b = Buffer.from(rotulo, 'utf8');
+    partes.push(Buffer.from([b.length]), b);
+  }
+  partes.push(Buffer.from([0]));
+  return Buffer.concat(partes);
+}
+function mdnsLerNome(buf, offset) {
+  const rotulos = [];
+  let pos = offset, fim = null, saltos = 0;
+  while (pos < buf.length && saltos < 10) {
+    const len = buf[pos];
+    if (len === 0) { if (fim === null) fim = pos + 1; break; }
+    if ((len & 0xc0) === 0xc0) {
+      if (fim === null) fim = pos + 2;
+      pos = ((len & 0x3f) << 8) | buf[pos + 1];
+      saltos++; continue;
+    }
+    rotulos.push(buf.toString('utf8', pos + 1, pos + 1 + len));
+    pos += 1 + len;
+  }
+  return { nome: rotulos.join('.').toLowerCase(), fim: fim === null ? pos : fim };
+}
+function mdnsRegistro(nome, tipo, ttl, dados, cacheFlush) {
+  const cab = Buffer.alloc(10);
+  cab.writeUInt16BE(tipo, 0);
+  cab.writeUInt16BE(cacheFlush ? 0x8001 : 1, 2); // classe IN (+flush)
+  cab.writeUInt32BE(ttl, 4);
+  cab.writeUInt16BE(dados.length, 8);
+  return Buffer.concat([mdnsCodificarNome(nome), cab, dados]);
+}
+function mdnsResposta() {
+  const ips = ipsRedeLocal();
+  const registros = [];
+  const instancia = `Masmorras Online._masmorras._tcp.local`;
+  for (const ip of ips)
+    registros.push(mdnsRegistro(nomeLocal(), 1, 120,
+      Buffer.from(ip.split('.').map(Number)), true));
+  registros.push(mdnsRegistro('_masmorras._tcp.local', 12, 120,
+    mdnsCodificarNome(instancia), false));
+  const srv = Buffer.alloc(6);
+  srv.writeUInt16BE(0, 0); srv.writeUInt16BE(0, 2); srv.writeUInt16BE(PORT, 4);
+  registros.push(mdnsRegistro(instancia, 33, 120,
+    Buffer.concat([srv, mdnsCodificarNome(nomeLocal())]), true));
+  const txt = Buffer.from('jogo=masmorras-online');
+  registros.push(mdnsRegistro(instancia, 16, 120,
+    Buffer.concat([Buffer.from([txt.length]), txt]), true));
+  const cab = Buffer.alloc(12);
+  cab.writeUInt16BE(0x8400, 2); // resposta autoritativa
+  cab.writeUInt16BE(registros.length, 6);
+  return Buffer.concat([cab, ...registros]);
+}
+let mdnsSocket = null;
+function mdnsAnunciar() {
+  if (!mdnsSocket || !ipsRedeLocal().length) return;
+  try { mdnsSocket.send(mdnsResposta(), MDNS_PORTA, MDNS_GRUPO); } catch {}
+}
+function iniciarMdns() {
+  if (!DESCOBERTA_LIGADA) return;
+  const sock = dgram.createSocket({ type: 'udp4', reuseAddr: true });
+  mdnsSocket = sock;
+  sock.on('error', e => {
+    console.log('[rede local] nome ' + nomeLocal() + ' indisponível (' +
+      e.code + '); endereço com IP continua valendo.');
+    try { sock.close(); } catch {}
+    if (mdnsSocket === sock) mdnsSocket = null;
+  });
+  sock.on('message', (msg, rinfo) => {
+    try {
+      if (msg.length < 12) return;
+      const flags = msg.readUInt16BE(2);
+      const ehResposta = !!(flags & 0x8000);
+      const perguntas = msg.readUInt16BE(4);
+      const respostas = msg.readUInt16BE(6);
+      let pos = 12;
+      const pedidos = [];
+      for (let i = 0; i < perguntas && pos < msg.length; i++) {
+        const { nome, fim } = mdnsLerNome(msg, pos);
+        if (fim + 4 > msg.length) return;
+        pedidos.push({ nome, tipo: msg.readUInt16BE(fim),
+          unicast: !!(msg.readUInt16BE(fim + 2) & 0x8000) });
+        pos = fim + 4;
+      }
+      if (ehResposta) {
+        // conflito: outro servidor já responde pelo nosso nome com IP
+        // que não é nosso -> vira masmorras-2.local (e assim por diante)
+        for (let i = 0; i < respostas && pos < msg.length; i++) {
+          const { nome, fim } = mdnsLerNome(msg, pos);
+          if (fim + 10 > msg.length) return;
+          const tipo = msg.readUInt16BE(fim);
+          const tam = msg.readUInt16BE(fim + 8);
+          const dados = msg.subarray(fim + 10, fim + 10 + tam);
+          if (nome === nomeLocal() && tipo === 1 && tam === 4) {
+            const ip = [...dados].join('.');
+            if (!ipsRedeLocal().includes(ip) && nomeLocalSufixo < 20) {
+              nomeLocalSufixo++;
+              console.log('[rede local] nome ocupado na rede; este ' +
+                'servidor agora é ' + nomeLocal());
+              setTimeout(mdnsAnunciar, 300).unref();
+            }
+          }
+          pos = fim + 10 + tam;
+        }
+        return;
+      }
+      const meu = nomeLocal();
+      const interessa = pedidos.some(p =>
+        (p.nome === meu && (p.tipo === 1 || p.tipo === 255)) ||
+        (p.nome === '_masmorras._tcp.local' && (p.tipo === 12 || p.tipo === 255)) ||
+        (p.nome.endsWith('._masmorras._tcp.local') &&
+          (p.tipo === 33 || p.tipo === 16 || p.tipo === 255)));
+      if (!interessa || !ipsRedeLocal().length) return;
+      const querUnicast = rinfo.port !== MDNS_PORTA ||
+        pedidos.some(p => p.unicast);
+      const resp = mdnsResposta();
+      if (querUnicast) sock.send(resp, rinfo.port, rinfo.address);
+      else sock.send(resp, MDNS_PORTA, MDNS_GRUPO);
+    } catch { /* pacote estranho na rede: ignora */ }
+  });
+  sock.bind(MDNS_PORTA, () => {
+    try { sock.setMulticastTTL(255); sock.setMulticastLoopback(true); } catch {}
+    for (const ip of ipsRedeLocal()) {
+      try { sock.addMembership(MDNS_GRUPO, ip); } catch {}
+    }
+    mdnsAnunciar();
+    setTimeout(mdnsAnunciar, 1000).unref();
+  });
+  setInterval(mdnsAnunciar, 60000).unref();
+}
+/* --- broadcast entre servidores: quem mais está nesta rede --- */
+let broadcastSocket = null;
+function iniciarBroadcast() {
+  if (!DESCOBERTA_LIGADA) return;
+  const sock = dgram.createSocket({ type: 'udp4', reuseAddr: true });
+  broadcastSocket = sock;
+  sock.on('error', () => { try { sock.close(); } catch {} });
+  sock.on('message', (msg, rinfo) => {
+    try {
+      const d = JSON.parse(msg.toString('utf8'));
+      if (!d || d.jogo !== 'masmorras-online' || d.id === descobertaId) return;
+      if (!ehIpPrivadoOuLocal(rinfo.address)) return;
+      const porta = Number(d.porta);
+      if (!(porta > 0 && porta < 65536)) return;
+      vizinhosRede.set(String(d.id).slice(0, 32), {
+        nome: String(d.nome || 'Servidor na rede').slice(0, 40),
+        endereco: `http://${rinfo.address}:${porta}/`,
+        jogadores: Number(d.jogadores) || 0,
+        vistoEm: Date.now(),
+      });
+    } catch { /* não é anúncio do jogo */ }
+  });
+  sock.bind(BROADCAST_PORTA, () => {
+    try { sock.setBroadcast(true); } catch {}
+    const anunciar = () => {
+      const pacote = Buffer.from(JSON.stringify({
+        jogo: 'masmorras-online', id: descobertaId,
+        nome: os.hostname(), porta: PORT,
+        jogadores: typeof jogadores !== 'undefined' ? jogadores.size : 0,
+      }));
+      const destinos = new Set(['255.255.255.255']);
+      for (const ip of ipsRedeLocal()) {
+        const p = ip.split('.'); p[3] = '255';
+        destinos.add(p.join('.'));
+      }
+      for (const destino of destinos)
+        try { sock.send(pacote, BROADCAST_PORTA, destino); } catch {}
+    };
+    anunciar();
+    setInterval(anunciar, 5000).unref();
+  });
 }
 function pedidoEhDaRedeLocal(req) {
   const host = String(req.headers.host || '').split(':')[0].toLowerCase();
@@ -509,7 +992,10 @@ const server = http.createServer((req, res) => {
       return enviarJson(res, 403, { ok: false,
         erro: 'Endereço da rede local só pra quem já está nela.' });
     return enviarJson(res, 200, { ok: true, porta: PORT,
-      enderecos: enderecosRedeLocal() });
+      nomeLocal: nomeLocal(),
+      enderecoNome: `http://${nomeLocal()}:${PORT}/`,
+      enderecos: enderecosRedeLocal(),
+      vizinhos: vizinhosAtivos() });
   }
   if (url.pathname.startsWith('/api/')) { tratarApi(req, res, url); return; }
   if (url.pathname === '/saude') {
@@ -1377,6 +1863,10 @@ if (require.main === module) {
     console.log(`RPG de Masmorras online ouvindo em http://${HOST}:${PORT} (saúde: /saude, banco: ${DB_FILE})`);
     for (const endereco of enderecosRedeLocal())
       console.log(`[rede local] Amigos na mesma Wi-Fi entram por: ${endereco}`);
+    if (ipsRedeLocal().length)
+      console.log(`[rede local] Nome fixo nesta rede: http://${nomeLocal()}:${PORT}/`);
+    iniciarMdns();
+    iniciarBroadcast();
   });
   let encerrando = false;
   for (const sinal of ['SIGTERM', 'SIGINT']) {
@@ -1392,4 +1882,4 @@ if (require.main === module) {
     });
   }
 }
-module.exports = { server, wss, db, DB_FILE, LEGACY_JSON, jogadores, times, instancias, duelos, enderecosRedeLocal, ehIpPrivadoOuLocal };
+module.exports = { server, wss, db, DB_FILE, LEGACY_JSON, jogadores, times, instancias, duelos, enderecosRedeLocal, ehIpPrivadoOuLocal, nomeLocal, vizinhosAtivos, mdnsResposta, mdnsLerNome };

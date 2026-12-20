@@ -1169,8 +1169,9 @@ function onlHtmlAvancado(sufixo){
 }
 function onlHtmlBlocoServidor(sufixo){
   var explica = '<p class="onl-serv-explica">Servidor local é jogar ' +
-    "com amigos na mesma rede Wi-Fi, num computador aí da casa — sem " +
-    "depender da internet. A conta é de cada servidor.</p>";
+    "com amigos na mesma rede Wi-Fi, num computador aí da casa. " +
+    "Entra com a mesma conta do servidor do jogo: teu progresso vem " +
+    "junto e o que ganhar aqui volta pra lá sozinho.</p>";
   if (onlServidor.detectado){
     return '<p class="onl-serv-status">Você está no servidor local ' +
       "desta rede</p>" + explica +
@@ -1182,6 +1183,7 @@ function onlHtmlBlocoServidor(sufixo){
       'id="onlServidorCopiar' + sufixo + '">COPIAR ENDEREÇO</button>' +
       '<button type="button" class="onl-btn menor" ' +
       'id="onlServidorOficial' + sufixo + '">IR PRO SERVIDOR DO JOGO</button>' +
+      '<div id="onlServidorVizinhos' + sufixo + '"></div>' +
       onlHtmlAvancado(sufixo);
   }
   if (onlServidor.modo === "local" && onlServidor.endereco){
@@ -1194,17 +1196,25 @@ function onlHtmlBlocoServidor(sufixo){
       onlHtmlAvancado(sufixo);
   }
   var salvo = onlServidor.endereco
-    ? '<button type="button" class="onl-btn azul menor" ' +
+    ? '<button type="button" class="onl-btn menor" ' +
       'id="onlServidorAbrirSalvo' + sufixo + '">ABRIR O SERVIDOR LOCAL ' +
       "DA ÚLTIMA VEZ (" + onlEsc(onlServidor.endereco) + ")</button>"
     : "";
+  /* Descoberta automática (Caio, 2026-12-20): o servidor se anuncia
+   * na rede pelo nome fixo masmorras.local. O navegador não deixa esta
+   * página (https) sondar a rede de casa, então o botão abre esse nome
+   * direto — se houver servidor nesta rede, cai nele já detectado. */
   return '<p class="onl-serv-status">Você está no servidor do jogo ' +
-    "(oficial)</p>" + explica + salvo +
-    '<ol class="onl-serv-passos">' +
-    "<li>No computador que vai rodar o jogo, abre o jogo pelo " +
-    "endereço local — ele aparece na tela de login/pause de lá.</li>" +
-    "<li>Neste aparelho, na mesma Wi-Fi, abre aquele mesmo endereço " +
-    "no navegador. Pronto: entra direto, sem configurar nada.</li></ol>" +
+    "(oficial)</p>" + explica +
+    '<button type="button" class="onl-btn azul menor" ' +
+    'id="onlServidorProcurarRede' + sufixo + '">PROCURAR SERVIDOR ' +
+    "NESTA REDE</button>" + salvo +
+    '<p class="onl-serv-explica">O servidor se anuncia sozinho na ' +
+    "rede pelo nome <b>masmorras.local</b> — o botão abre esse nome. " +
+    "Se der página de erro, ou não houver servidor nesta rede, ou " +
+    "este aparelho não entende nome de rede (acontece em alguns " +
+    "celulares): aí abre o endereço que aparece na tela de login/" +
+    "pause do computador que está rodando o jogo, na mesma Wi-Fi.</p>" +
     onlHtmlAvancado(sufixo);
 }
 function onlLigarBlocoServidor(sufixo){
@@ -1218,6 +1228,10 @@ function onlLigarBlocoServidor(sufixo){
   var btnSalvo = onlEl("onlServidorAbrirSalvo" + sufixo);
   if (btnSalvo) btnSalvo.addEventListener("click", function(){
     onlAbrirServidorLocal(onlServidor.endereco, avisar);
+  });
+  var btnProcurar = onlEl("onlServidorProcurarRede" + sufixo);
+  if (btnProcurar) btnProcurar.addEventListener("click", function(){
+    onlAbrirServidorLocal("masmorras.local:8090", avisar, true);
   });
   var btnOficial = onlEl("onlServidorOficial" + sufixo);
   if (btnOficial) btnOficial.addEventListener("click", function(){
@@ -1239,13 +1253,36 @@ function onlLigarBlocoServidor(sufixo){
       });
     else avisar("Copia daqui, recruta: " + txt);
   });
-  /* host abriu por localhost: localhost não serve pros amigos — pede
-   * ao servidor os endereços da rede e mostra o de verdade */
-  if (caixa && /^(localhost|127\.|::1)/.test(location.hostname)){
+  /* quem já está no servidor local: pede ao servidor o nome fixo, o
+   * endereço de compartilhar e os OUTROS servidores que ele ouviu
+   * nesta rede (descoberta automática entre servidores) */
+  if (onlServidor.detectado){
     fetch("/api/rede-local").then(function(r){ return r.json(); })
       .then(function(d){
-        if (d && d.ok && d.enderecos && d.enderecos.length)
+        if (!d || !d.ok) return;
+        if (caixa && /^(localhost|127\.|::1)/.test(location.hostname) &&
+            d.enderecos && d.enderecos.length)
           caixa.textContent = d.enderecos[0];
+        var viz = onlEl("onlServidorVizinhos" + sufixo);
+        if (viz && d.vizinhos && d.vizinhos.length){
+          viz.innerHTML = '<p class="onl-serv-explica">Outros ' +
+            "servidores encontrados nesta rede:</p>" +
+            d.vizinhos.map(function(v, i){
+              return '<button type="button" class="onl-btn azul menor" ' +
+                'data-vizinho="' + i + '">ENTRAR EM ' +
+                onlEsc(String(v.nome || "servidor da rede").toUpperCase()) +
+                (v.jogadores ? " (" + Number(v.jogadores) +
+                  (Number(v.jogadores) === 1 ? " jogador" : " jogadores") + ")" : "") +
+                "</button>";
+            }).join("");
+          viz.querySelectorAll("[data-vizinho]").forEach(function(btn){
+            btn.addEventListener("click", function(){
+              var v = d.vizinhos[Number(btn.getAttribute("data-vizinho"))];
+              if (v) onlAbrirServidorLocal(
+                String(v.endereco).replace(/^https?:\/\//, ""), avisar);
+            });
+          });
+        }
       }).catch(function(){});
   }
 }
@@ -1293,6 +1330,8 @@ function onlSubmeterConta(){
           "Não deu pra entrar agora, recruta. Confere os dados e tenta de novo.");
         return;
       }
+      if (r.dados.sincronizacao && r.dados.sincronizacao.aviso)
+        window.__onlSyncAviso = r.dados.sincronizacao.aviso;
       onlSession = r.dados.session;
       onlUsername = r.dados.username || usuario;
       onlToken = onlUsername.toLowerCase();
@@ -1342,6 +1381,11 @@ function onlSessaoCaiu(){
 }
 
 function onlEntrarNoJogo(){
+  if (window.__onlSyncAviso){
+    var avisoSync = window.__onlSyncAviso;
+    window.__onlSyncAviso = null;
+    setTimeout(function(){ onlToast(avisoSync, "#7be495"); }, 800);
+  }
   onlContaEl.hidden = true;
   onlHudEl.hidden = false;
   onlStatusConexao();
