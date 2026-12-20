@@ -1,0 +1,36 @@
+'use strict';
+/* Jogo se adapta à rede onde o jogador está (Caio, 2026-12-20):
+ * saiu da Wi-Fi de casa e o endereço local velho virou página morta.
+ * - sem servidor nesta rede: nenhum convite pro endereço velho;
+ * - servidor local some no meio: resgate num toque pro mundo lá fora;
+ * - descoberta recheca ao voltar pra aba / rede voltar. */
+const fs = require('fs'); const path = require('path');
+const { assert } = require('./ajuda');
+const cliente = fs.readFileSync(
+  path.join(__dirname, '..', 'public', 'online.js'), 'utf8');
+
+assert(!/Você já jogou num servidor local/.test(cliente),
+  'sem convite pro servidor velho de outra rede');
+assert(/Não achei[\s\S]{0,40}servidor nesta rede agora/.test(cliente),
+  'modal diz em português simples que não há servidor nesta rede');
+assert(/btnVelho\.hidden = true/.test(cliente),
+  'botão do endereço velho some quando não há servidor nesta rede');
+assert(!/DA ÚLTIMA VEZ \(/.test(cliente),
+  'botão principal não mostra endereço técnico pro jogador');
+assert(/Perdi o servidor desta rede/.test(cliente) &&
+       /VOLTAR PRO MUNDO LÁ FORA/.test(cliente) &&
+       /FICAR TENTANDO AQUI/.test(cliente),
+  'resgate oferece voltar pro mundo lá fora ou ficar tentando');
+assert(/onlAgendarResgate\(\); \/\* servidor local sumiu/.test(cliente),
+  'queda da conexão agenda o resgate');
+assert(/onlEsconderResgate\(\);\s*\n\s*onlResgateDispensado = false;/.test(cliente),
+  'reconectou: cartão de resgate some sozinho');
+assert(/function onlVoltarProGlobalResgate/.test(cliente) &&
+       /setTimeout\(function\(\)\{ ir\(destino\); \}, 2500\)/.test(cliente),
+  'resgate navega mesmo se o passe não sair (login lembrado assume)');
+assert(/visibilitychange/.test(cliente) &&
+       /addEventListener\("online"/.test(cliente),
+  'voltou pra aba ou a rede voltou: descoberta recheca na hora');
+assert(/onlUltimaBuscaVizinhos < 10000/.test(cliente),
+  'amigo ligou servidor depois: convite em até ~10s');
+console.log('rede-adaptativa: ok');

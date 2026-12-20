@@ -320,6 +320,34 @@ function onlAplicarServidor(modo, endereco, avisar){
     Math.max(0, ONL_TRANSICAO_MS - (Date.now() - desde)));
   return true;
 }
+/* Resgate quando o servidor local some (Caio, 2026-12-20: saiu da
+ * Wi-Fi de casa e o endereço velho virou página morta). O jogo se
+ * adapta à rede onde o jogador está AGORA: se o servidor desta rede
+ * não responde mais, oferece voltar pro mundo lá fora num toque.
+ * Tenta levar o login com passe; se o servidor local já era (nem o
+ * passe sai), navega mesmo assim — no oficial o login lembrado
+ * entra sozinho, e o progresso já sincronizou dos dois lados. */
+function onlVoltarProGlobalResgate(){
+  if (onlTransicionando) return;
+  onlTransicionando = true;
+  var destino = ONL_URL_OFICIAL + "/";
+  var desde = onlMostrarTransicao(destino);
+  try{ onlSalvarAgora({ keepalive:true }).catch(function(){}); }catch(e){}
+  var foi = false;
+  function ir(url){
+    if (foi) return; foi = true;
+    onlNavegarAposTransicao(url, desde);
+  }
+  setTimeout(function(){ ir(destino); }, 2500);
+  if (!onlSession){ ir(destino); return; }
+  onlFetch("/api/ticket/emitir", { method:"POST", corpo:{} })
+    .then(function(r){
+      if (r.dados && r.dados.ok && r.dados.ticket)
+        ir(destino + "#entrar=" + r.dados.ticket + "&u=" +
+           encodeURIComponent(r.dados.username || onlUsername || ""));
+      else ir(destino);
+    }).catch(function(){ ir(destino); });
+}
 /* chaves que o jogo offline guarda no localStorage (ver index.html) */
 var ONL_CHAVES_PROGRESSO = [
   "rpg-masmorras-progressao-v1", "rpg-masmorras-servos-v1",
@@ -1724,8 +1752,8 @@ function onlHtmlBlocoServidor(sufixo){
       onlHtmlAvancado(sufixo);
   }
   if (onlServidor.modo === "local" && onlServidor.endereco){
-    return '<p class="onl-serv-status">Servidor local: ' +
-      onlEsc(onlServidor.endereco) + "</p>" + explica +
+    return '<p class="onl-serv-status">Servidor local da última vez</p>' +
+      explica +
       '<button type="button" class="onl-btn azul menor" ' +
       'id="onlServidorAbrirSalvo' + sufixo + '">ABRIR SERVIDOR LOCAL</button>' +
       '<button type="button" class="onl-btn menor" ' +
@@ -1736,7 +1764,7 @@ function onlHtmlBlocoServidor(sufixo){
   var salvo = onlServidor.endereco
     ? '<button type="button" class="onl-btn ' + (ehAndroid ? "azul " : "") +
       'menor" id="onlServidorAbrirSalvo' + sufixo + '">ABRIR O SERVIDOR LOCAL ' +
-      "DA ÚLTIMA VEZ (" + onlEsc(onlServidor.endereco) + ")</button>"
+      "DA ÚLTIMA VEZ</button>"
     : "";
   if (ehAndroid){
     /* Android/Chrome não resolve nome .local (confirmado pelo Caio:
@@ -1789,6 +1817,17 @@ function onlLigarBlocoServidor(sufixo){
     onlBuscarServidoresRede(true).then(function(lista){
       if (!document.body.contains(caixaRede)) return;
       caixaRede.innerHTML = onlHtmlServidoresRede(lista);
+      if (!lista.length){
+        /* nesta rede não há servidor: nada de mandar o jogador pro
+           endereço velho de outra rede (página morta). Segue no
+           mundo lá fora, sem convite errado. */
+        var btnVelho = onlEl("onlServidorAbrirSalvo" + sufixo);
+        if (btnVelho) btnVelho.hidden = true;
+        caixaRede.innerHTML = '<p class="onl-serv-explica">Não achei ' +
+          "servidor nesta rede agora, recruta. Se um amigo ligar um " +
+          "aqui, o convite aparece sozinho no lobby — enquanto isso, " +
+          "você segue no mundo lá fora com todo mundo.</p>";
+      }
       caixaRede.querySelectorAll("[data-rede-global]").forEach(function(btn){
         btn.addEventListener("click", function(){
           var v = lista[Number(btn.getAttribute("data-rede-global"))];
@@ -1951,8 +1990,50 @@ function onlMostrarConviteServidor(chave, texto, endereco){
     onlConviteServEl.hidden = true;
   });
 }
+/* Resgate de troca de rede: estava no servidor local e ele sumiu
+ * (mudou de Wi-Fi, computador desligou). Reconecta sozinho por um
+ * tempo; se não voltar, oferece o mundo lá fora num toque — nunca
+ * beco sem saída nem erro cru. Se reconectar, o cartão some. */
+var onlResgateEl = document.createElement("div");
+onlResgateEl.className = "onl-convite";
+onlResgateEl.hidden = true;
+onlStage.appendChild(onlResgateEl);
+var onlResgateTimer = null, onlResgateDispensado = false;
+function onlEsconderResgate(){
+  if (onlResgateTimer){ clearTimeout(onlResgateTimer); onlResgateTimer = null; }
+  onlResgateEl.hidden = true;
+}
+function onlAgendarResgate(){
+  if (!onlServidor.detectado || !onlSession || onlResgateDispensado) return;
+  if (onlResgateTimer || !onlResgateEl.hidden) return;
+  onlResgateTimer = setTimeout(function(){
+    onlResgateTimer = null;
+    if (onlConectado || onlFecharDeProposito || onlOutraConexao) return;
+    onlResgateEl.innerHTML = "<p>Perdi o servidor desta rede, " +
+      "recruta — parece que você mudou de rede ou o computador de " +
+      "lá desligou. Quer voltar pro <b>mundo lá fora</b> já logado? " +
+      "Teu progresso vai junto.</p>" +
+      '<div class="onl-linha">' +
+      '<button type="button" class="onl-btn menor" id="onlResgateVoltar">' +
+      "VOLTAR PRO MUNDO LÁ FORA</button>" +
+      '<button type="button" class="onl-btn azul menor" id="onlResgateFicar">' +
+      "FICAR TENTANDO AQUI</button></div>";
+    onlResgateEl.hidden = false;
+    window.__onlResgate = true;
+    onlEl("onlResgateVoltar").addEventListener("click", function(){
+      onlResgateEl.hidden = true;
+      onlVoltarProGlobalResgate();
+    });
+    onlEl("onlResgateFicar").addEventListener("click", function(){
+      onlResgateDispensado = true;
+      onlResgateEl.hidden = true;
+      onlToast("Seguimos tentando aqui, recruta. Se mudar de ideia, " +
+        "o botão de servidor no lobby te leva de volta.", "#ffb03a");
+    });
+  }, 12000);
+}
 var onlUltimaBuscaVizinhos = 0;
-setInterval(function(){
+function onlChecarConviteServidor(){
   if (!onlComecou || !onlSession) return;
   if (scene !== "lobby" && scene !== "biblioteca") return;
   if (!onlModalServEl.hidden || !onlConviteServEl.hidden) return;
@@ -1977,7 +2058,7 @@ setInterval(function(){
         }
       }).catch(function(){});
   } else if (!onlServidor.detectado){
-    if (Date.now() - onlUltimaBuscaVizinhos < 20000) return;
+    if (Date.now() - onlUltimaBuscaVizinhos < 10000) return;
     onlUltimaBuscaVizinhos = Date.now();
     onlBuscarServidoresRede(true).then(function(lista){
       for (var i = 0; i < lista.length; i++){
@@ -1992,22 +2073,31 @@ setInterval(function(){
           "junto, sem digitar senha — e o ping cai pra quase nada.", end);
         return;
       }
-      if (onlServidor.endereco && onlServidor.endereco !== location.host)
-        onlMostrarConviteServidor(onlServidor.endereco,
-          "Você já jogou num servidor local, recruta (" +
-          onlEsc(onlServidor.endereco) + "). Se teus amigos estão nele " +
-          "nesta Wi-Fi, quer se juntar? Teu login vai junto, sem " +
-          "digitar senha.", onlServidor.endereco);
+      /* nenhum servidor NESTA rede: sem convite pro endereço velho
+         de outra rede — era ele que virava página morta quando o
+         jogador trocava de Wi-Fi. Segue no global normalmente; se
+         um amigo ligar um servidor aqui depois, a próxima checagem
+         acha e o convite aparece sozinho. */
     });
-  } else if (onlServidor.endereco &&
-             onlServidor.endereco !== location.host){
-    onlMostrarConviteServidor(onlServidor.endereco,
-      "Você já jogou num servidor local, recruta (" +
-      onlEsc(onlServidor.endereco) + "). Se teus amigos estão nele " +
-      "nesta Wi-Fi, quer se juntar? Teu login vai junto, sem " +
-      "digitar senha.", onlServidor.endereco);
   }
-}, 4000);
+}
+setInterval(onlChecarConviteServidor, 4000);
+/* trocou de rede / voltou pra aba: checa já, sem esperar o ciclo */
+document.addEventListener("visibilitychange", function(){
+  if (!document.hidden){ onlUltimaBuscaVizinhos = 0;
+    onlChecarConviteServidor(); }
+});
+window.addEventListener("focus", function(){
+  onlUltimaBuscaVizinhos = 0; onlChecarConviteServidor();
+});
+window.addEventListener("online", function(){
+  onlUltimaBuscaVizinhos = 0; onlChecarConviteServidor();
+  if (onlSession && !onlConectado){ onlTentativa = 0; onlConectarWs(); }
+});
+window.addEventListener("offline", function(){
+  if (onlComecou) onlToast("Sem rede por aqui, recruta. O jogo " +
+    "espera você voltar — teu progresso está guardado.", "#ffb03a");
+});
 /* configs = pause do jogo (index.html): injeta o bloco do servidor
  * quando o pause abre, sem tocar no HTML do jogo offline */
 (function onlInjetarServidorNoPause(){
@@ -2474,6 +2564,7 @@ function onlConectarWs(){
     if (estava && onlComecou)
       onlToast("Conexão caiu, recruta. O jogo continua aqui — " +
         "tô reconectando sozinho.", "#ffb03a");
+    onlAgendarResgate(); /* servidor local sumiu: saída num toque */
     onlAgendarReconexao();
   };
   ws.onerror = function(){ try{ ws.close(); }catch(e){} };
@@ -2731,6 +2822,8 @@ function onlTratarMensagem(msg){
       var reconectou = onlJaConectou;
       onlConectado = true;
       onlJaConectou = true;
+      onlEsconderResgate();
+      onlResgateDispensado = false;
       onlTentativa = 0;
       onlToken = msg.token || onlToken;
       onlRemotos = {};

@@ -7,6 +7,55 @@ mudança, não só o que foi feito.
 
 ---
 
+## 2026-12-20 (parte 14) — o jogo se adapta à rede onde o jogador está
+
+Ordem do Caio depois de sair da Wi-Fi de casa pra outra rede e o
+endereço local velho virar página morta do navegador
+(`ERR_ADDRESS_UNREACHABLE`): "o jogo prepara o server de acordo com
+a rede q o user tá agr", automaticamente, sem nada técnico.
+
+O que já existia (partes 6–9, 12): descoberta pelo global com
+convite de um toque já logado, passe de login, sincronização de
+progresso e sessão lembrada. Os buracos eram três:
+
+1. **Convite errado**: sem servidor nesta rede, o jogo ainda
+   convidava pro servidor local da última vez — o endereço velho de
+   outra rede, exatamente o que virava página morta. Agora convite
+   só pra servidor achado **nesta** rede; sem servidor aqui, segue
+   no mundo lá fora normalmente, sem convite. No modal, o botão do
+   endereço velho some quando a descoberta não acha nada e o texto
+   explica em português simples; botão principal não mostra mais
+   endereço técnico.
+2. **Servidor local some no meio** (mudou de Wi-Fi, computador
+   desligou): antes reconectava pra sempre em silêncio. Agora, se
+   não voltar em ~12 s, aparece o resgate: "Perdi o servidor desta
+   rede, recruta — parece que você mudou de rede…" com **VOLTAR PRO
+   MUNDO LÁ FORA** (um toque, transição avisando, tenta levar o
+   login com passe e, se o servidor já era, o login lembrado do
+   oficial entra sozinho; progresso já sincronizado) ou **FICAR
+   TENTANDO AQUI**. Se reconectar sozinho, o cartão some.
+3. **Amigo liga o servidor depois**: a checagem de descoberta caiu
+   de 20 s pra 10 s e recheca na hora ao voltar pra aba, focar a
+   janela ou a rede voltar (`online` também reconecta o WebSocket
+   sem esperar o backoff; `offline` avisa em português simples).
+
+Limite honesto: abrir à mão um endereço local velho em outra rede
+continua sendo página de erro do navegador — a página nem carrega,
+não há código nosso rodando pra resgatar (e service worker não
+registra em endereço local http). O caminho que o jogo controla é
+não mandar ninguém pra lá: convite só com servidor presente nesta
+rede, e saída num toque quando ele some.
+
+Teste novo `test/rede-adaptativa.js` na cadeia. E2E mobile
+simulando a troca de rede: endereço velho guardado + nenhum
+servidor nesta rede = nenhum convite; servidor ligou depois =
+convite sozinho e entrada já logado; servidor morto no meio =
+resgate em português simples e volta ao global já logado pelo login
+lembrado. `npm test` inteiro verde. Cache-bust
+`online.js?v=20261220s`.
+
+---
+
 ## 2026-12-20 (parte 13) — magia no lobby aparece pra quem tá lá
 
 Ordem do Caio, logo depois da correção da magia invisível (parte 11):
