@@ -7,6 +7,80 @@ mudança, não só o que foi feito.
 
 ---
 
+## 2026-12-20 (parte 23) — Tela de derrota com cinema e espectador em time
+
+Pedido do Caio: morte nas masmorras com peso de cinema, e em time,
+depois da tela de morte, **modo espectador** assistindo os
+companheiros; solo, tela de derrota e volta pra base; time todo
+caído, derrota pra todos.
+
+A queda: o corpo **tomba** no chão (não some em fade), a câmera
+**aproxima** no jogador, o **letterbox** fecha e a tela **escurece
+devagar** por 1,9s — aí entra a placa de derrota, madeira pregada no
+padrão do jogo, com relato em pergaminho: **quem te derrubou** (nome
+do último atacante, incluindo Rajada do Trono e ambiente — lava,
+vazio, espinhos), **loot que ficou no baú onde caiu** com a sala, e
+**servos caídos nesta ida** com nome riscado e sala. O tom é
+Capitão/recruta e deixa claro o que continua teu (arma, magias,
+skins, nível, exército). `prefers-reduced-motion`: queda curta, sem
+zoom nem letterbox. Sem travar nunca: botão claro **VOLTAR PRA BASE**
+sempre alcançável, mobile sem corte (conferido em 915×412).
+
+Em time, a placa vem **primeiro** e o jogador escolhe **ESPECTAR O
+TIME** ou **VOLTAR PRA BASE**. Espectando (reaproveita o espectador
+que já existia): câmera no companheiro vivo, **Anterior/Próximo** pra
+trocar de aliado e agora também **Voltar pra base** quando quiser —
+antes só saía quando a ida acabava. Os companheiros veem a queda:
+corpo **tombado** onde caiu, placa "caiu" e aviso nomeando quem
+matou (`dados.causa` na mensagem `morte`). **Time inteiro caído =
+derrota pra todos**: quem já espectava também vê a placa de derrota
+com o relato da própria queda, ninguém é jogado pro lobby sem ver o
+que aconteceu. Solo: placa e volta pra base, sem botão de espectar.
+
+---
+
+## 2026-12-20 (parte 22) — Rei pressionado usa o Avaliar até 3 vezes
+
+Ordem do Caio: "se o boss se sentir pressionado ele usa mais uma vez
+a habilidade avaliar (3 vezes). Uma dessas 3 vezes ele sempre
+escolhe o mais forte se for um time."
+
+Desenho: **até 3 usos por luta**. O 1º é livre, cedo na luta (~7s,
+como antes). O 2º e o 3º só **liberam sob pressão**, e pressão é
+coisa visível e anunciada, não número escondido: vida do Rei
+cruzando **70%** e depois **40%**, ou ele **perdendo 10% da vida
+máxima em 12 segundos** (dano rápido; um susto por vez, com 25s de
+calma entre sustos e a janela limpa ao disparar, pra um burst só não
+liberar tudo de uma vez). Cada liberação grita **"O REI SE SENTE
+PRESSIONADO!"** sobre a cabeça dele, avisa em toast o motivo e qual
+uso foi liberado, e o status da barra do chefe mostra "O Rei está
+pressionado · Avaliar X/3 usados · próximo Avaliar liberado". Com uso
+liberado na fila, a recarga cai pra **6s** (era 45s); sem pressão,
+continua 45s. Teto duro de 3: pressionar mais não cria 4º uso.
+
+**O 2º uso sempre escolhe o jogador mais forte do time** (maior
+nível; empate decide vida máxima, depois dano causado) — é o uso que
+nasce da pressão, então é o que mira no mais forte, anunciado no
+toast ("o mais forte do time, Nv X"), no floater "AVALIAR 2/3: NOME!"
+e no status da barra. O 1º e o 3º seguem o critério de sempre, quem
+mais bateu nele. Em solo, os 3 usos são no único jogador. Se o time
+matar o Rei antes de ele se sentir pressionado, houve só o 1º uso —
+a garantia do "mais forte" vale quando a luta chega ao 2º.
+
+Sem empilhar além do desenho atual: um Avaliar por vez, bônus novo
+**substitui** o anterior ao fechar (+15% do golpe médio do avaliado,
+teto +45, e escudo de 15% da vida máxima dele, os dois por 30s com
+aura; dano do Rei é sempre base + bônus atual, nunca soma de usos).
+Replicado pra time e sala desta rede pelo snapshot (`avaliacaoUsos`,
+`avaliacaoLiberados`, `pressaoNivel`, e `uso`/`criterio`/`alvoNivel`
+dentro de `avaliacao`); o convidado vê pressão, uso e critério, com
+toast próprio quando a pressão sobe. O nível de cada jogador na luta
+agora chega ao host (`__onlJogadoresNaLuta`) pra ele saber quem é o
+mais forte. Livro "Os poderes do Rei" na biblioteca anuncia limiares,
+10% em 12s, teto de 3, recargas e o 2º uso no mais forte.
+
+---
+
 ## 2026-12-20 (parte 21) — Avaliar também a vida: escudo temporário do Rei
 
 Ajuste do Caio: o **Avaliar** do Rei Demônio avalia também a **vida**

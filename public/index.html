@@ -202,6 +202,54 @@
   .stats-row b{font-size:20px;color:#ffe9b0}
   .loot-list{text-align:left;max-width:380px;margin:0 auto 14px;font-size:15.5px;color:#ddd2b4;line-height:1.65}
 
+  /* tela de derrota: placa de madeira pregada, relato em pergaminho.
+     Objetos do mundo (DESIGN.md): nada de card de vidro, nada roxo. */
+  body.morte-cinema .letterbox{height:11%;transition-duration:.6s}
+  .panel.death-panel{max-width:700px;background:
+      radial-gradient(circle at 16px 16px,#c9a24d 0 4px,#6e4f1c 5px 7px,transparent 8px),
+      radial-gradient(circle at calc(100% - 16px) 16px,#c9a24d 0 4px,#6e4f1c 5px 7px,transparent 8px),
+      radial-gradient(circle at 16px calc(100% - 16px),#c9a24d 0 4px,#6e4f1c 5px 7px,transparent 8px),
+      radial-gradient(circle at calc(100% - 16px) calc(100% - 16px),#c9a24d 0 4px,#6e4f1c 5px 7px,transparent 8px),
+      repeating-linear-gradient(0deg,rgba(0,0,0,.16) 0 2px,transparent 2px 54px),
+      #2b1a10;
+    border:3.5px solid #1c1008;animation:morteEntra .55s ease-out}
+  @keyframes morteEntra{from{opacity:0;transform:translateY(22px) rotate(-.6deg)}
+    to{opacity:1;transform:translateY(0) rotate(0)}}
+  @media (prefers-reduced-motion:reduce){.panel.death-panel{animation:none}}
+  .death-kicker{font-weight:900;letter-spacing:.14em;font-size:12.5px;color:#ff8a7a;margin:0 0 2px}
+  .panel.death-panel h2{color:#ff7a5c;font-size:clamp(34px,7vw,52px);margin:0 0 6px}
+  .death-cause{display:inline-block;background:#f3e5c3;color:#3a2a16;border:2.5px solid #2a1a12;
+    border-radius:5px 16px 6px 17px;box-shadow:0 4px 0 rgba(0,0,0,.4);
+    padding:7px 16px;font-weight:900;font-size:16px;transform:rotate(-.8deg);margin:2px 0 12px}
+  .death-cause b{color:#8a2418}
+  .death-report{display:grid;grid-template-columns:1fr 1fr;gap:10px;text-align:left;margin:0 0 12px}
+  .death-card{background:#f3e5c3;color:#3a2a16;border:3px solid #2a1a12;
+    border-radius:5px 18px 7px 20px;box-shadow:0 5px 0 rgba(0,0,0,.35);padding:10px 14px}
+  .death-card:nth-child(2){transform:rotate(.5deg)}
+  .death-card h3{margin:0 0 5px;font-size:15.5px;color:#6e3410}
+  .panel .death-card p,.panel .death-card li{font-size:14.5px;line-height:1.45;color:#5a4632;margin:0}
+  body .panel.death-panel .death-kicker{text-align:center;
+    margin-left:auto;margin-right:auto}
+  body .panel.death-panel>p{text-align:center;
+    margin-left:auto;margin-right:auto}
+  .death-card ul{margin:0;padding-left:18px}
+  .death-card .riscado{text-decoration:line-through;text-decoration-thickness:2px}
+  .panel.death-panel .btn-row{margin-top:6px}
+  @media (max-width:640px){.death-report{grid-template-columns:1fr}
+    .panel.death-panel h2{font-size:34px}.death-cause{font-size:14.5px}}
+  /* placa nunca corta: rola por dentro e o botão fica fixo embaixo */
+  .panel.death-panel{max-height:calc(100dvh - 28px);overflow-y:auto;
+    overscroll-behavior:contain}
+  .panel.death-panel .btn-row{position:sticky;bottom:-22px;z-index:3;
+    background:#2b1a10;padding:10px 0 4px}
+  @media (orientation:landscape) and (max-height:540px){
+    .panel.death-panel{padding:14px 20px 12px}
+    .panel.death-panel h2{font-size:30px}
+    .death-cause{margin-bottom:8px;padding:5px 14px}
+    .death-report{grid-template-columns:1fr 1fr;margin-bottom:8px}
+    .death-card{padding:8px 12px}
+    .panel .death-card p,.panel .death-card li{font-size:13px;line-height:1.35}
+    .panel.death-panel>p{font-size:14px;margin-bottom:8px}}
   /* ---------- controles mobile: analógico + botões soltos ---------- */
   .touch{display:none;position:absolute;inset:0;z-index:7;pointer-events:none}
   .hint{margin:10px 0 0;text-align:center;color:#a99f87;font-size:14px}
@@ -2034,6 +2082,9 @@ function setArmyOrder(id, on){
 }
 
 var deathChests = []; /* {dungeon, room, x, y, gold, mats, potions} */
+var servosCaidosNaIda = []; /* nomes riscados NESTA ida, pra tela de derrota */
+var ultimoAtacanteNome = null; /* quem deu o último golpe (nome do que matou) */
+var ultimaMorte = null; /* relato da queda: causa, baú, caídos (online lê) */
 var servoCorpseHintShown = false;
 var runSnapshot = null; /* loot ao entrar na masmorra, p/ calcular o baú da morte */
 var bossKills = { arena:0, dragao:0, noite:0, demonio:0 };
@@ -2840,6 +2891,7 @@ function placeServants(withPortal){
   if (servants.length) saveServants();
 }
 function loadLobby(announce){
+  document.body.classList.remove("morte-cinema");
   tropaOculta = false;
   mergeGuarded(); /* esquadrão + guardados: exército inteiro no lobby */
   scene = "lobby"; setWorld("lobby"); roomIdx = 0; runSnapshot = null;
@@ -2873,6 +2925,8 @@ function enterDungeon(id, opts){
       !(window.__onl && window.__onl.estado().conectado))
     definirReiDemonio(reiDemonioNivel + 1, reiDemonioEntradas + 1, true);
   scene = id;
+  servosCaidosNaIda = [];
+  ultimoAtacanteNome = null;
   runSnapshot = { gold:player.gold, potions:player.potions, mats:{} };
   for (var k in player.materials) runSnapshot.mats[k] = player.materials[k];
   SFX.portal();
@@ -3063,6 +3117,13 @@ function spawnEnemy(type, x, y){
     e.escudoAvaliar = 0;     /* escudo temporário do Avaliar: absorve antes da vida */
     e.escudoAvaliarMax = 0;
     e.avaliacaoCd = 7;       /* primeira avaliação cedo na luta */
+    e.avaliacaoUsos = 0;     /* Avaliar: até 3 usos por luta */
+    e.avaliacaoLiberados = 1;/* 1º uso livre; pressão libera o 2º e o 3º */
+    e.pressaoNivel = 0;      /* quantas vezes ele se sentiu pressionado */
+    e.pressaoLimiares = 0;   /* limiares de vida já disparados (70%/40%) */
+    e.pressaoJanela = [];    /* dano sofrido recente (pressão rápida) */
+    e.pressaoRapidaCd = 0;
+    e.lutaT = 0;
     e.rajadaCd = 5;
     e.danoPorJogador = {};   /* quem mais bateu nele: alvo do Avaliar */
   }
@@ -6999,6 +7060,8 @@ function hurtEnemy(e, dmg, dir, crit, w){
     }
   }
   e.hp -= dmg; e.flash = 0.14;
+  if (e.type === "demonio" && dmg > 0 && typeof reiRegistrarDanoPressao === "function")
+    reiRegistrarDanoPressao(e, dmg);
   /* Rei Demônio medindo: dano direto de jogador (servo não conta).
    * Quem bateu vem de window.__reiAtacante (online: convidado) ou é
    * o jogador local quando nenhum servo foi o autor. */
@@ -7251,6 +7314,7 @@ function hurtPlayer(dmg, fromX, fromY, attacker){
     floater(player.x, player.y - 56, "Escudo -" + Math.round(absorbed), "#8fc2ff", 16);
     if (dmg <= 0){ player.invulnT = 0.35; updateHUD(); return; }
   }
+  if (attacker && attacker.name) ultimoAtacanteNome = attacker.name;
   player.hp -= dmg; player.hurtT = 0.3; player.invulnT = 0.75;
   shake = Math.max(shake, 7); hurtVignette = Math.max(hurtVignette, 0.75);
   var a = Math.atan2(player.y - fromY, player.x - fromX);
@@ -7260,16 +7324,33 @@ function hurtPlayer(dmg, fromX, fromY, attacker){
   SFX.hurt(); updateHUD();
   if (player.hp <= 0){ player.hp = 0; dieInDungeon(); }
 }
-var deathT = 0;
+var deathT = 0, deathDur = 1.9, morteReduzida = false;
 var intimidateFx = null; /* {t,dur,level,radius} câmera + aura */
+/* Morte com peso de cinema (Caio): o corpo tomba, a câmera aproxima,
+ * letterbox fecha e a tela escurece devagar — 1,9s e a placa de
+ * derrota entra. Sem travar: o botão de voltar pra base é claro e,
+ * em time, a camada online troca o botão por espectar/base.
+ * prefers-reduced-motion: queda curta, sem zoom nem letterbox. */
 function dieInDungeon(){
   if (grab) cancelGrab();
-  state = "dying"; deathT = 1.25; SFX.lose();
-  shake = 12; screenFlash("#8fc2ff", 0.4); hurtVignette = 1;
-  burst(player.x, player.y, "#8fc2ff", 44, 260);
+  state = "dying";
+  morteReduzida = false;
+  try{ morteReduzida = window.matchMedia("(prefers-reduced-motion: reduce)").matches; }catch(e){}
+  deathDur = morteReduzida ? 0.9 : 1.9;
+  deathT = deathDur;
+  SFX.lose();
+  shake = 12; screenFlash("#8a2418", 0.35); hurtVignette = 1;
+  burst(player.x, player.y, "#ff8a7a", 36, 240);
   soulParticles(player.x, player.y, "#8fc2ff", 30);
   ringFx(player.x, player.y, 150, "#8fc2ff", 0.8);
   lightColumn(player.x, player.y, "#8fc2ff");
+  floater(player.x, player.y - 84, player.name + " caiu!", "#ff8a7a", 26);
+  if (!morteReduzida) document.body.classList.add("morte-cinema");
+  ultimaMorte = {
+    causa:ultimoAtacanteNome || "a masmorra",
+    dungeon:scene, sala:roomIdx + 1,
+    caidos:servosCaidosNaIda.slice()
+  };
 }
 function finishDeath(){
   if (scene === "duelo"){ loadLobby(); return; } /* duelo não gera baú */
@@ -7295,23 +7376,49 @@ function finishDeath(){
   }
   saveServants(); /* o servo volta com você pro lobby */
   var d = DUNGEONS[scene];
-  var list = "";
+  var causa = (ultimaMorte && ultimaMorte.causa) || "a masmorra";
+  var caidos = (ultimaMorte && ultimaMorte.caidos) || servosCaidosNaIda;
+  var bauHtml;
   if (hasLoot){
-    list = '<div class="loot-list"><b style="color:#ffd23e">Ficou no baú da morte</b> (' +
-      d.name + ", sala " + (roomIdx+1) + "):<br>";
-    if (loot.gold) list += "• " + loot.gold + " de ouro<br>";
-    if (loot.potions) list += "• " + loot.potions + " poção(ões)<br>";
+    bauHtml = "<ul>";
+    if (loot.gold) bauHtml += "<li><b>" + loot.gold + " de ouro</b></li>";
+    if (loot.potions) bauHtml += "<li><b>" + loot.potions + " poção(ões)</b></li>";
     Object.keys(loot.mats).forEach(function(id){
-      list += "• " + loot.mats[id] + "× " + MATERIALS[id].name + "<br>";
+      bauHtml += "<li><b>" + loot.mats[id] + "× " + esc(MATERIALS[id].name) + "</b></li>";
     });
-    list += "Volte lá e pegue de volta — se tiver coragem.</div>";
+    bauHtml += "</ul><p>Baú no lugar exato da queda, sala " + (roomIdx+1) +
+      ". Volta lá e pega de volta — se tiver coragem, recruta.</p>";
   } else {
-    list = "<p>Você não tinha pego nada nesta ida, então nenhum baú ficou pra trás.</p>";
+    bauHtml = "<p>Você não tinha pego nada nesta ida, então nenhum baú " +
+      "ficou pra trás. Pelo menos isso.</p>";
   }
-  showPanel("<h2>Você caiu em " + d.name + "…</h2>" +
-    "<p>Arma, magias, skins, nível e teu servo continuam teus. Só o loot desta ida ficou pra trás.</p>" +
-    list + '<button class="big-btn" id="respawnBtn">RENASCER NO LOBBY</button>');
+  var caidosHtml = caidos.length
+    ? "<ul>" + caidos.map(function(f){
+        return '<li><span class="riscado">' + esc(f.name) + "</span> · sala " +
+          f.room + "</li>";
+      }).join("") + "</ul><p>Nome riscado no Mural dos Caídos. " +
+      "Servo que cai na masmorra não volta.</p>"
+    : "<p>Nenhum servo caiu contigo nesta ida. Teu exército te espera na base.</p>";
+  ultimaMorte = { causa:causa, dungeon:scene, dungeonNome:d.name,
+                  sala:roomIdx + 1, hasLoot:hasLoot, loot:loot,
+                  caidos:caidos.slice(), bauHtml:bauHtml,
+                  caidosHtml:caidosHtml };
+  showPanel(
+    '<p class="death-kicker">DERROTA · ' + esc(d.name.toUpperCase()) +
+      " · SALA " + (roomIdx + 1) + "</p>" +
+    "<h2>Você caiu, recruta.</h2>" +
+    '<div class="death-cause">Quem te derrubou: <b>' + esc(causa) + "</b></div>" +
+    "<p>Respira. Arma, magias, skins, nível e teu exército continuam " +
+    "teus — só o loot desta ida ficou pra trás.</p>" +
+    '<div class="death-report">' +
+      '<div class="death-card"><h3>Ficou no baú onde você caiu</h3>' + bauHtml + "</div>" +
+      '<div class="death-card"><h3>Servos caídos nesta ida</h3>' + caidosHtml + "</div>" +
+    "</div>" +
+    '<div class="btn-row"><button class="big-btn" id="respawnBtn">' +
+    "VOLTAR PRA BASE</button></div>");
+  overlayPanel.classList.add("death-panel");
   document.getElementById("respawnBtn").addEventListener("click", function(){
+    document.body.classList.remove("morte-cinema");
     hidePanel(); state = "playing"; loadLobby();
   });
   updateHUD(); updateObjective();
@@ -7362,7 +7469,8 @@ function snapCamera(){
   cam.x = f.x; cam.y = f.y; cam.zoom = 1;
 }
 function updateCamera(dt){
-  if (state === "intro" || state === "cutscene" || intimidateFx ||
+  if (state === "intro" || state === "cutscene" || state === "dying" ||
+      state === "dead" || intimidateFx ||
       grab || qte || sacrificeFx || summonSlowFx || tropaFx) return;
   if (typeof onlEspectador !== "undefined" && onlEspectador) return;
   var f = followCamPos();
@@ -8299,7 +8407,7 @@ var BOOKS = [
     { h:"Um quarto portal se abriu", t:"Depois dos três pesadelos, um <b>quarto portal</b> rasgou o lobby: vermelho sangue, cheiro de ferro quente. Do outro lado fica o <b>Salão do Rei Demônio</b>. Como os outros, <b>não tem trava de nível</b> — mas a crônica avisa sem rodeio: ele foi feito pra ser <b>difícil abaixo do nível 100</b>, <b>não tão fácil acima de 100</b> e só vira passeio perto do <b>150</b>. Impossível pra ninguém: todo golpe dele é telegrafado e dá pra rolar pra fora." },
     { h:"Duas salas antes do trono", t:"Ninguém cai direto no rei. Primeiro o <b>Salão das Correntes</b>: legionários de ferro negro e um arauto que cospe fogo de longe. Depois a <b>Antecâmara do Trono</b>: um guarda de escudo torre, carniceiros rápidos que avançam de garra e outro arauto — com <b>faixas de lava</b> no chão. Só então a porta abre pro trono. Ele te espera <b>sentado</b>, cabeça baixa, machado gigante plantado do lado. Aí ele levanta. Devagar." },
     { h:"Ele evolui a cada entrada", t:"O Rei <b>sobe de nível sozinho</b>: <b>cada pessoa que entra</b> no salão dele conta um passinho — time de quatro entrando junto sobe quatro. É coisa pouca por entrada, ele fica mais forte <b>devagar, sem saltos</b>: um tiquinho mais de vida e de dano por nível, até o <b>teto do nível 30</b>. Hoje ele está no <b>nível {{reiNivel}}</b> — o portal e a barra dele mostram o nível antes da luta. Recrutar um rei evoluído custa mais, mas ele também levanta como servo mais forte, na mesma proporção pouca." },
-    { h:"Os poderes do Rei", t:"O machado dele varre um arco enorme em <b>combo avançando</b> — não fica na frente. Quando ergue o machado pro céu, vem a <b>Chuva Infernal</b>: círculos vermelhos no chão marcam onde o céu vai explodir; sai de dentro deles. Se o chão tremer ao redor dele, é a <b>erupção</b>: afasta, porque o anel inteiro explode. E quando ele agacha, vai <b>pular em cima de você</b> — o círculo marca o pouso. Com a vida baixa ele <b>ferve</b>: fica mais rápido e a aura de brasa queima quem encostar. Ele também solta a <b>Rajada do Trono</b>: o círculo claro marca o alcance e o vento <b>empurra você e teus servos pra longe</b> — parede segura, mas o meio da sala vira escorregador. E tem o <b>Avaliar</b>: o olho dele se abre sobre <b>um</b> jogador (em time, quem mais bateu nele) e por <b>30 segundos</b> ele mede o dano direto desse recruta. Fechou a conta, <b>15% do golpe médio medido</b> somam no dano dele e <b>15% da vida máxima do avaliado</b> viram um <b>escudo temporário</b> dele (a camada dourada na barra do chefe), tudo por <b>outros 30 segundos</b>, com uma <b>aura poderosa brilhando</b> o tempo todo — apagou a aura, o bônus acabou, o escudo que sobrou some e ele volta ao dano normal. Não é cura: quebrar o escudo na porrada funciona. Teu dano e tua vida não mudam em nenhum momento; e segurar os golpes grandes durante a avaliação é estratégia legítima, porque sem dano mostrado não tem bônus. No meio da luta ele chama <b>legionários</b> duas vezes. O QTE dele é o machado gigante descendo: segura a lâmina no slow motion, igual aos outros chefes — e a mão gigante dele também agarra pelo pescoço, então rola no telegrafe." },
+    { h:"Os poderes do Rei", t:"O machado dele varre um arco enorme em <b>combo avançando</b> — não fica na frente. Quando ergue o machado pro céu, vem a <b>Chuva Infernal</b>: círculos vermelhos no chão marcam onde o céu vai explodir; sai de dentro deles. Se o chão tremer ao redor dele, é a <b>erupção</b>: afasta, porque o anel inteiro explode. E quando ele agacha, vai <b>pular em cima de você</b> — o círculo marca o pouso. Com a vida baixa ele <b>ferve</b>: fica mais rápido e a aura de brasa queima quem encostar. Ele também solta a <b>Rajada do Trono</b>: o círculo claro marca o alcance e o vento <b>empurra você e teus servos pra longe</b> — parede segura, mas o meio da sala vira escorregador. E tem o <b>Avaliar</b>: o olho dele se abre sobre <b>um</b> jogador (em time, quem mais bateu nele) e por <b>30 segundos</b> ele mede o dano direto desse recruta. Se ele se sentir <b>pressionado</b> — vida cruzando <b>70%</b> e depois <b>40%</b>, ou perdendo <b>10% da vida em 12 segundos</b> — ele avalia de novo: são <b>até 3 usos por luta</b>, anunciados na barra dele, com <b>recarga curta de 6 segundos</b> depois do bônus quando há uso liberado na fila (sem pressão, a recarga é de <b>45 segundos</b>). <b>Um dos 3 usos — o segundo — sempre escolhe o jogador mais forte do time</b> (maior nível); os outros miram quem mais bateu nele. Sozinho, os 3 são em você. Nunca empilha: um Avaliar por vez e o bônus novo substitui o velho. Fechou a conta, <b>15% do golpe médio medido</b> somam no dano dele e <b>15% da vida máxima do avaliado</b> viram um <b>escudo temporário</b> dele (a camada dourada na barra do chefe), tudo por <b>outros 30 segundos</b>, com uma <b>aura poderosa brilhando</b> o tempo todo — apagou a aura, o bônus acabou, o escudo que sobrou some e ele volta ao dano normal. Não é cura: quebrar o escudo na porrada funciona. Teu dano e tua vida não mudam em nenhum momento; e segurar os golpes grandes durante a avaliação é estratégia legítima, porque sem dano mostrado não tem bônus. No meio da luta ele chama <b>legionários</b> duas vezes. O QTE dele é o machado gigante descendo: segura a lâmina no slow motion, igual aos outros chefes — e a mão gigante dele também agarra pelo pescoço, então rola no telegrafe." },
     { h:"O que cai do salão", t:"A legião dropa <b>Chifre do Rei Demônio</b> e <b>Sangue Real</b> (e Ferro, como sempre). Com eles a Forja faz o <b>Machado do Rei Demônio</b> — varre largo, sangra o alvo e pesa na mão — e a Loja tem a skin <b>Herdeiro do Trono</b>. O próprio rei, ao cair, larga chifre e sangue garantidos, além de uma montanha de ouro e XP." },
     { h:"Recrutar o Rei", t:"Sim, recruta: morto, o Rei Demônio levanta com <b>Levantar Servo</b> igual aos outros chefes — mas <b>rei cobra caro</b>. Além do custo normal do exército, ele pede <b>mana extra, 6 Fragmentos de Alma e ouro</b>: no nível 50 são <b>+85 de mana, 6 almas e 4.250 de ouro</b>; no 100, <b>+60 de mana, 6 almas e 2.500 de ouro</b>; no 150, <b>+45 de mana, 6 almas e 1.500 de ouro</b>. O preço exato aparece no botão antes de levantar, e se não der pra pagar, nada é cobrado. Como servo ele é uma muralha com machado — mas respeita os mesmos tetos: <b>10 na masmorra, 5 invocáveis no duelo</b>, e morte na masmorra continua sendo pra sempre. Guarda o rei bem, recruta." }
   ]}
@@ -8895,6 +9003,16 @@ function update(dt, realDt){
   } else if (state === "dying"){
     deathT -= dt;
     if (Math.random() < 0.6) soulParticles(player.x, player.y - 10, "#8fc2ff", 2);
+    if (!morteReduzida && player){
+      var progMorte = clamp(1 - deathT / deathDur, 0, 1);
+      var easeMorte = progMorte * progMorte * (3 - 2 * progMorte);
+      var focoMorte = projPoint(player.x, player.y);
+      var destinoMorte = clampCamPoint(focoMorte.x, focoMorte.y - 20, 1.3);
+      cam.x += (destinoMorte.x - cam.x) * 0.045;
+      cam.y += (destinoMorte.y - cam.y) * 0.045;
+      cam.zoom += ((1 + 0.3 * easeMorte) - cam.zoom) * 0.045;
+      clampCam();
+    }
     if (deathT <= 0) finishDeath();
   }
   barrels.forEach(function(b){ if (b.wobble > 0) b.wobble = Math.max(0, b.wobble - dt * 3.2); });
@@ -9222,6 +9340,7 @@ function applyGrabDamage(amount, attacker){
     floater(player.x, player.y - 58, "Escudo -" + Math.round(absorbed), "#8fc2ff", 15);
   }
   if (dmg > 0){
+    if (attacker && attacker.name) ultimoAtacanteNome = attacker.name;
     player.hp -= dmg;
     player.hurtT = 0.3;
     hurtVignette = Math.max(hurtVignette, 0.8);
@@ -10283,6 +10402,8 @@ function hurtServant(s, dmg, fromX, fromY, attacker){
     });
     fallenServants = fallenServants.slice(0, 60);
     saveFallenServants();
+    if (scene !== "duelo")
+      servosCaidosNaIda.push({ name:s.name, type:s.type, room:roomIdx + 1 });
     if (s.weaponId){
       dropItem("weapon", s.x, s.y - 8, { weapon:s.weaponId });
       s.weaponId = null;
@@ -10855,7 +10976,17 @@ function demonioBlast(e, b){
  * expiração). O jogador avaliado continua
  * com o dano dele, sem perder nada. Recarga de 45s depois de expirar
  * pra não empilhar. Não bater durante a avaliação é estratégia
- * válida: sem golpe medido, sem bônus. */
+ * válida: sem golpe medido, sem bônus.
+ * Pressionado (Caio): até 3 usos por luta. O 1º é cedo na luta;
+ * o 2º e o 3º só liberam quando ele se sente pressionado — vida
+ * cruzando 70% e depois 40%, ou perdendo 10% da vida máxima em
+ * 12s (dano rápido). Pressão anunciada na tela e na barra do
+ * chefe, uso seguinte na fila com recarga encurtada pra 6s depois
+ * do bônus (nunca empilha: um Avaliar por vez, bônus substitui o
+ * anterior ao fechar, dano sempre base + bônus atual). O 2º uso
+ * SEMPRE escolhe o jogador mais forte do time (maior nível;
+ * desempate vida máxima, depois quem mais bateu); o 1º e o 3º
+ * seguem quem mais bateu nele. Solo, os 3 são no único jogador. */
 function reiAplicarVento(e, cx, cy, raio){
   var alvos = [player].concat(tropaOculta ? [] : servants);
   alvos.forEach(function(t){
@@ -10865,7 +10996,7 @@ function reiAplicarVento(e, cx, cy, raio){
     var dir = Math.atan2(t.y - cy, t.x - cx);
     var forca = 460 + 620 * clamp(1 - dd / (raio + t.r), 0, 1);
     t.ventoT = 0.55; t.ventoDir = dir; t.ventoForca = forca;
-    if (t === player) hurtPlayer(16, cx, cy, null);
+    if (t === player) hurtPlayer(16, cx, cy, e);
     else hurtServant(t, 16, cx, cy, e);
   });
 }
@@ -10889,36 +11020,109 @@ function reiRajada(e){
   if (typeof window !== "undefined" && window.__onlRajadaRei)
     window.__onlRajadaRei(e, raio);
 }
-function reiEscolherAlvoAvaliacao(e){
-  var candidatos = [{ token:"local", nome:player ? player.name : "Recruta" }];
+function reiCandidatosAvaliacao(){
+  var candidatos = [{ token:"local", nome:player ? player.name : "Recruta",
+                      nivel:player ? (player.level || 1) : 1,
+                      vidaMax:player ? Math.round(player.maxHp || 120) : 120 }];
   if (typeof window !== "undefined" && window.__onlJogadoresNaLuta){
     var lista = window.__onlJogadoresNaLuta();
     if (Array.isArray(lista) && lista.length) candidatos = lista;
   }
-  var melhor = candidatos[0], melhorTotal = -1;
+  return candidatos;
+}
+function reiEscolherAlvoAvaliacao(e, criterio){
+  var candidatos = reiCandidatosAvaliacao();
+  var melhor = candidatos[0], melhorChave = null;
   candidatos.forEach(function(c){
     var reg = (e.danoPorJogador || {})[c.token];
     var total = reg ? reg.total : 0;
-    if (total > melhorTotal){ melhorTotal = total; melhor = c; }
+    /* forte = maior nível, desempate vida máxima e dano causado;
+     * dano = quem mais bateu nele até ali (critério de sempre) */
+    var chave = criterio === "forte"
+      ? [(c.nivel || 1), (c.vidaMax || 0), total]
+      : [total, (c.nivel || 1), (c.vidaMax || 0)];
+    if (!melhorChave || chave[0] > melhorChave[0] ||
+        (chave[0] === melhorChave[0] && chave[1] > melhorChave[1]) ||
+        (chave[0] === melhorChave[0] && chave[1] === melhorChave[1] &&
+         chave[2] > melhorChave[2])){
+      melhorChave = chave; melhor = c;
+    }
   });
   return melhor;
 }
+function reiLiberarPressao(e, motivo){
+  if (e.dead || (e.avaliacaoLiberados || 1) >= 3) return false;
+  e.avaliacaoLiberados = Math.min(3, (e.avaliacaoLiberados || 1) + 1);
+  e.pressaoNivel = (e.pressaoNivel || 0) + 1;
+  /* uso liberado não espera a recarga longa: encurta pra 6s */
+  if (!e.avaliacao) e.avaliacaoCd = Math.min(e.avaliacaoCd || 0, 6);
+  SFX.roar(); shake = Math.max(shake, 9);
+  ringFx(e.x, e.y, 220, "#ff5a3c", 0.65);
+  floater(e.x, e.y - e.r - 46, "O REI SE SENTE PRESSIONADO!",
+          "#ff8a7a", 23);
+  toast("O Rei Demônio se sente pressionado (" + motivo + "), recruta: " +
+        "o Avaliar " + e.avaliacaoLiberados + "/3 foi liberado" +
+        (e.avaliacaoLiberados === 2
+          ? " — e dessa vez ele escolhe o jogador mais forte do time."
+          : ".") + " Um Avaliar por vez, sem empilhar bônus.",
+        "#ff8a7a");
+  return true;
+}
+function reiVerificarPressao(e){
+  if (e.dead || e.type !== "demonio") return;
+  var frac = e.maxHp > 0 ? e.hp / e.maxHp : 1;
+  var limiares = [0.70, 0.40];
+  while ((e.pressaoLimiares || 0) < limiares.length &&
+         frac <= limiares[e.pressaoLimiares || 0]){
+    var limiar = limiares[e.pressaoLimiares || 0];
+    e.pressaoLimiares = (e.pressaoLimiares || 0) + 1;
+    reiLiberarPressao(e, "vida abaixo de " + Math.round(limiar * 100) + "%");
+  }
+}
+function reiRegistrarDanoPressao(e, dmg){
+  if (e.dead) return;
+  e.pressaoJanela = e.pressaoJanela || [];
+  e.pressaoJanela.push({ t:e.lutaT || 0, dmg:dmg });
+  var corte = (e.lutaT || 0) - 12;
+  e.pressaoJanela = e.pressaoJanela.filter(function(j){ return j.t >= corte; });
+  reiVerificarPressao(e);
+  if ((e.pressaoRapidaCd || 0) > 0) return;
+  var soma = e.pressaoJanela.reduce(function(a, j){ return a + j.dmg; }, 0);
+  if (soma >= e.maxHp * 0.10){
+    e.pressaoJanela = [];
+    e.pressaoRapidaCd = 25; /* um susto por vez: sem liberar tudo num burst só */
+    reiLiberarPressao(e, "perdeu 10% da vida em 12s");
+  }
+}
 function reiIniciarAvaliacao(e){
-  var alvo = reiEscolherAlvoAvaliacao(e);
+  if ((e.avaliacaoUsos || 0) >= 3) return; /* teto: 3 usos por luta */
+  var uso = (e.avaliacaoUsos || 0) + 1;
+  /* o 2º uso sempre mira o mais forte do time; 1º e 3º, quem mais bateu */
+  var criterio = uso === 2 ? "forte" : "dano";
+  var alvo = reiEscolherAlvoAvaliacao(e, criterio);
+  e.avaliacaoUsos = uso;
   e.avaliacao = { fase:"avaliando", t:30, alvoToken:alvo.token,
-                  alvoNome:alvo.nome, total:0, golpes:0, bonus:0,
+                  alvoNome:alvo.nome, alvoNivel:alvo.nivel || 1,
+                  uso:uso, criterio:criterio,
+                  total:0, golpes:0, bonus:0,
                   alvoVidaMax:alvo.vidaMax || 0, escudo:0, escudoMax:0 };
   SFX.roar(); shake = Math.max(shake, 8);
   ringFx(e.x, e.y, 190, "#ffb03a", 0.7);
-  floater(e.x, e.y - e.r - 40, "O REI ESTÁ AVALIANDO " +
+  floater(e.x, e.y - e.r - 40, "AVALIAR " + uso + "/3: " +
           String(alvo.nome).toUpperCase() + "!", "#ffb03a", 22);
-  toast("O Rei Demônio avalia " + alvo.nome + " por 30s, recruta: " +
-        "15% do golpe médio dele viram dano do Rei e 15% da vida " +
-        "máxima dele viram escudo do Rei, tudo por 30s. " +
+  toast("Avaliar " + uso + "/3: o Rei Demônio avalia " + alvo.nome +
+        (criterio === "forte"
+          ? " (o mais forte do time, Nv " + (alvo.nivel || 1) + ")"
+          : " (quem mais bateu nele)") +
+        " por 30s, recruta: 15% do golpe médio dele viram dano do Rei " +
+        "e 15% da vida máxima dele viram escudo do Rei, tudo por 30s. " +
         "Segurar o dano agora também é estratégia.", "#ffb03a");
 }
 function reiAtualizarAvaliacao(e, dt){
   if (e.dead) return;
+  e.lutaT = (e.lutaT || 0) + dt;
+  e.pressaoRapidaCd = Math.max(0, (e.pressaoRapidaCd || 0) - dt);
+  reiVerificarPressao(e);
   e.rajadaCd = Math.max(0, (e.rajadaCd || 0) - dt);
   var av = e.avaliacao;
   if (!av){
@@ -10959,7 +11163,8 @@ function reiAtualizarAvaliacao(e, dt){
             "O dano e a vida de " + av.alvoNome + " não mudaram.",
             "#ffb03a");
     } else {
-      e.avaliacao = null; e.avaliacaoCd = 30;
+      e.avaliacao = null;
+      e.avaliacaoCd = (e.avaliacaoUsos || 0) < (e.avaliacaoLiberados || 1) ? 6 : 30;
       floater(e.x, e.y - e.r - 40, "NÃO MOSTROU DANO… SEM BÔNUS.",
               "#ffe9a8", 20);
       toast(av.alvoNome + " não mostrou dano nem vida na avaliação, " +
@@ -10980,7 +11185,10 @@ function reiAtualizarAvaliacao(e, dt){
     e.dmg = e.dmgBase || e.dmg;
     var escudoRestante = Math.round(e.escudoAvaliar || 0);
     e.escudoAvaliar = 0; e.escudoAvaliarMax = 0;
-    e.avaliacao = null; e.avaliacaoCd = 45;
+    e.avaliacao = null;
+    /* pressionado com uso liberado na fila: recarga curta de 6s;
+     * sem pressão, a recarga longa de 45s de sempre */
+    e.avaliacaoCd = (e.avaliacaoUsos || 0) < (e.avaliacaoLiberados || 1) ? 6 : 45;
     ringFx(e.x, e.y, 170, "#e8f4ff", 0.55);
     floater(e.x, e.y - e.r - 40, "O BÔNUS DO REI ACABOU.", "#e8f4ff", 21);
     toast("A aura apagou, recruta: o bônus de +" + av.bonus +
@@ -11317,7 +11525,8 @@ function updateBoss(e, dt, target, d, a, slow){
     }
     if (e.patternCd <= 0){
       e.patternCd = enraged ? 2.4 : 3.2;
-      if (!e.avaliacao && (e.avaliacaoCd || 0) <= 0){
+      if (!e.avaliacao && (e.avaliacaoCd || 0) <= 0 &&
+          (e.avaliacaoUsos || 0) < Math.min(3, e.avaliacaoLiberados || 1)){
         e.state = "windup"; e.stateT = 0.7; e.nextMove = "avaliar";
         floater(e.x, e.y - e.r - 28, "O olho do Rei se abre…", "#ffb03a", 18);
         return;
@@ -11567,7 +11776,9 @@ function updateHazards(dt){
       if (player.hazardTick > 0.55){
         player.hazardTick = 0;
         hurtPlayer(hz.kind === "lava" ? 13 : hz.kind === "void" ? 11 : 12,
-                   player.x, player.y + 30);
+                   player.x, player.y + 30,
+                   { name:hz.kind === "lava" ? "a lava" :
+                          hz.kind === "void" ? "o vazio" : "os espinhos" });
       }
     }
     servants.forEach(function(s){
@@ -11811,6 +12022,14 @@ function draw(){
     ig2.addColorStop(0, "rgba(20,8,2,0)");
     ig2.addColorStop(1, "rgba(20,8,2," + ia + ")");
     ctx.fillStyle = ig2; ctx.fillRect(0, 0, W, H);
+  }
+  if ((state === "dying" || state === "dead") && DUNGEONS[scene]){
+    var progEscuro = state === "dead" ? 1
+      : clamp(1 - Math.max(0, deathT) / deathDur, 0, 1);
+    var eg = ctx.createRadialGradient(W/2, H/2, H*0.16, W/2, H/2, H*0.85);
+    eg.addColorStop(0, "rgba(12,6,3," + (0.18 * progEscuro) + ")");
+    eg.addColorStop(1, "rgba(12,6,3," + (0.86 * progEscuro) + ")");
+    ctx.fillStyle = eg; ctx.fillRect(0, 0, W, H);
   }
   if (flashA > 0){
     ctx.globalAlpha = clamp(flashA, 0, 0.85);
@@ -13692,7 +13911,9 @@ function drawPlayerInWorld(){
   var p = player;
   if (p.invulnT > 0 && state === "playing" && Math.floor(roomTime * 18) % 2 === 0 && p.rollT <= 0 && p.dashT <= 0)
     ctx.globalAlpha = 0.45;
-  if (state === "dying") ctx.globalAlpha = clamp(deathT / 1.25, 0.12, 1);
+  var quedaMorte = (state === "dying" || state === "dead")
+    ? clamp(1 - Math.max(0, deathT) / deathDur, 0, 1) : 0;
+  if (state === "dead") quedaMorte = 1;
   var rollProg = p.rollT > 0 ? 1 - p.rollT / 0.32 : 0;
   var grabLiftY = grab ? (p.grabLift || 0) + Math.sin(roomTime * 20) * 2.2 : 0;
   /* sombra fica no chão; o corpo sobe no agarrão/rolamento/dash */
@@ -13701,6 +13922,13 @@ function drawPlayerInWorld(){
   var shShrink = clamp(1 - lift / 90, 0.45, 1);
   ctx.fillStyle = "rgba(0,0,0," + (0.38 * shShrink + 0.08) + ")";
   ell(ctx, p.x, p.y + 27, 22 * shShrink, 7.6 * shShrink); ctx.fill();
+  if (quedaMorte > 0){
+    var easeQueda = quedaMorte * quedaMorte * (3 - 2 * quedaMorte);
+    ctx.save();
+    ctx.translate(p.x, p.y + 24);
+    ctx.rotate(easeQueda * 1.32 * (Math.cos(p.face) < 0 ? -1 : 1));
+    ctx.translate(-p.x, -(p.y + 24));
+  }
   drawPlayerFigure(ctx, p.x, p.y - grabLiftY, 1, {
     noShadow:true,
     skin:SKINS[p.skin], face:p.face, walk:p.walk, moving:p.moving,
@@ -13711,6 +13939,7 @@ function drawPlayerInWorld(){
     castT:p.castT || 0, castColor:p.castColor, castLevel:p.castLevel || 1,
     manaLevel:p.manaLevel, combo:p.combo || 0, intimidate:(p.intimidateT || 0) > 0
   });
+  if (quedaMorte > 0) ctx.restore();
   ctx.globalAlpha = 1;
   if ((p.intimidateT || 0) > 0){
     var iLvl = p.castLevel || 1;
@@ -14928,7 +15157,7 @@ function drawEnemy(e){
       ? "BÔNUS +" + avD.bonus + " · ESCUDO " +
         Math.round(e.escudoAvaliar || avD.escudo || 0) + " · " + segAv + "s"
       : "AVALIANDO " + String(avD.alvoNome || "").toUpperCase() +
-        " · " + segAv + "s";
+        (avD.uso ? " · " + avD.uso + "/3" : "") + " · " + segAv + "s";
     ctx.strokeStyle = "rgba(0,0,0,0.88)"; ctx.lineWidth = 5;
     ctx.strokeText(txtAv, e.x, olhoY - 42);
     ctx.fillStyle = avD.fase === "bonus" ? "#ffb03a" : "#ffe9a8";
@@ -14954,8 +15183,16 @@ function drawEnemy(e){
             Math.round(e.escudoAvaliar || e.avaliacao.escudo || 0) +
             "/" + Math.round(e.escudoAvaliarMax || e.avaliacao.escudoMax || 0) +
             " · expira em " + segSt + "s"
-          : "Avaliando " + e.avaliacao.alvoNome + " · " + segSt +
+          : "Avaliando " + e.avaliacao.alvoNome +
+            (e.avaliacao.criterio === "forte" ? " (mais forte do time)" : "") +
+            " · " + segSt +
             "s (15% do golpe médio e da vida máxima viram bônus de 30s)";
+        if (e.avaliacao.uso) txtStatus += " · Avaliar " + e.avaliacao.uso + "/3";
+      } else if (e.type === "demonio" && (e.pressaoNivel || 0) > 0){
+        txtStatus = "O Rei está pressionado · Avaliar " +
+          (e.avaliacaoUsos || 0) + "/3 usados" +
+          ((e.avaliacaoUsos || 0) < (e.avaliacaoLiberados || 1)
+            ? " · próximo Avaliar liberado" : "");
       }
       if (statusEl.dataset.txt !== txtStatus){
         statusEl.dataset.txt = txtStatus;
@@ -15546,6 +15783,6 @@ updateHUD();
 updateObjective();
 requestAnimationFrame(frame);
 </script>
-<script src="online.js?v=20261220z"></script>
+<script src="online.js?v=20261220aa"></script>
 </body>
 </html>

@@ -151,7 +151,7 @@ for (const trecho of ['function reiIniciarAvaliacao',
                       'av.bonus = Math.min(45, Math.round(media * 0.15))',
                       'av.fase = "bonus"; av.t = 30',
                       'e.dmg = e.dmgBase || e.dmg',
-                      'e.avaliacaoCd = 45',
+                      'e.avaliacaoCd = (e.avaliacaoUsos || 0) < (e.avaliacaoLiberados || 1) ? 6 : 45',
                       'AVALIANDO ', 'BÔNUS +', 'bossStatus']) {
   assert(html.includes(trecho), 'avaliar presente: ' + trecho);
 }
@@ -180,5 +180,39 @@ assert(online.includes('escudo:Math.round(e.escudoAvaliar'),
 assert(online.includes('vidaMax:r.vidaMax'), 'vida máxima do convidado chega ao host');
 assert(Math.round(912 * 0.15) === 137, '15% da vida máxima 912 = escudo 137');
 assert(Math.round(1312 * 0.15) === 197, '15% da vida máxima 1312 = escudo 197');
+
+/* Avaliar sob pressão: até 3 usos, 2º sempre no mais forte */
+for (const trecho of ['e.avaliacaoUsos = 0', 'e.avaliacaoLiberados = 1',
+                      'function reiLiberarPressao', 'function reiVerificarPressao',
+                      'function reiRegistrarDanoPressao',
+                      'var limiares = [0.70, 0.40]',
+                      'soma >= e.maxHp * 0.10',
+                      'var criterio = uso === 2 ? "forte" : "dano"',
+                      'O REI SE SENTE PRESSIONADO!',
+                      'o mais forte do time',
+                      'Avaliar " + e.avaliacao.uso + "/3"',
+                      'até 3 usos por luta',
+                      'recarga curta de 6 segundos']) {
+  assert(html.includes(trecho), 'avaliar sob pressão presente: ' + trecho);
+}
+assert(online.includes('avaliacaoUsos:e.avaliacaoUsos'), 'usos do Avaliar no snapshot');
+assert(online.includes('pressaoNivel:e.pressaoNivel'), 'pressão do Rei no snapshot');
+assert(online.includes('criterio:e.avaliacao.criterio'), 'critério do Avaliar no snapshot');
+assert(online.includes('nivel:r.nivel || 1'), 'nível do convidado chega ao host (mais forte)');
+
+/* tela de derrota com cinema + espectador em time */
+for (const trecho of ['function dieInDungeon', 'morte-cinema',
+                      'Quem te derrubou:', 'Ficou no baú onde você caiu',
+                      'Servos caídos nesta ida', 'VOLTAR PRA BASE',
+                      'death-panel', 'servosCaidosNaIda',
+                      'ultimoAtacanteNome']) {
+  assert(html.includes(trecho), 'tela de derrota presente: ' + trecho);
+}
+for (const trecho of ['ESPECTAR O TIME', 'onlEspBase',
+                      'function onlMostrarDerrotaTimeTodo',
+                      'O time inteiro caiu, recruta.',
+                      'causa:(typeof ultimaMorte']) {
+  assert(online.includes(trecho), 'derrota em time presente: ' + trecho);
+}
 
 console.log('\nREI DEMÔNIO OK');

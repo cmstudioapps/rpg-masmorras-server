@@ -195,10 +195,15 @@ Rei Demônio (evolução por entrada): `entrouInstancia` de destino
 um passinho (teto 30, guardado no banco do servidor). `membroEntrou`
 na mesma ida carrega o `reiNivel` atualizado, pra quem entrou primeiro
 ficar sabendo do nível final quando o time termina de entrar. No
-snapshot, o inimigo Rei leva `reiNivel`, `dmg` e `avaliacao`
-(`{ fase: "avaliando"|"bonus", t, alvoNome, bonus, escudo, escudoMax }`
+snapshot, o inimigo Rei leva `reiNivel`, `dmg`, `avaliacaoUsos`,
+`avaliacaoLiberados`, `pressaoNivel` e `avaliacao`
+(`{ fase: "avaliando"|"bonus", t, alvoNome, alvoNivel, uso, criterio:
+"dano"|"forte", bonus, escudo, escudoMax }`
 ou `null` — escudo é o temporário do Avaliar: 15% da vida máxima do
-avaliado, absorve antes da vida e some na expiração) e os
+avaliado, absorve antes da vida e some na expiração; Avaliar tem até
+3 usos por luta: o 1º cedo, o 2º e o 3º liberados sob pressão — vida
+cruzando 70%/40% ou perdendo 10% da vida em 12s — e o 2º uso sempre
+escolhe o jogador mais forte do time, maior nível) e os
 cadáveres levam `reiNivel`; a rajada de vento do Rei vai como
 `acao:"rajadaRei"` com `dados { cena, sala, x, y, r }` (cada convidado
 empurra o próprio corpo) e o efeito `vento` entra nos efeitos do
@@ -238,7 +243,7 @@ Só membros da instância mandam/recebem. Toda mensagem entregue ganha
 | `{ "type": "dano", "alvoId": "e1", "quantidade": 25, "dados": {} }` | qualquer membro | membro → **host**; host → outros membros |
 | `{ "type": "acao", "acao": "magia", "dados": {} }` | qualquer membro | outros membros |
 | `{ "type": "evento", "evento": "pegarDrop", "para": "host", "dados": {} }` | qualquer membro | `para:"host"` → host (se você é o host, vai pros membros); sem `para` ou `"todos"` → outros membros |
-| `{ "type": "morte", "dados": { "causa": "espinhos" } }` | qualquer membro | outros membros; presença marca `morto: true` |
+| `{ "type": "morte", "dados": { "cena": "demonio", "sala": 2, "espectando": true, "causa": "Rei Demônio" } }` | qualquer membro | outros membros; presença marca `morto: true` |
 | `{ "type": "respawn", "x": 50, "y": 60, "dados": {} }` | qualquer membro | outros membros; presença marca `morto: false` e atualiza posição |
 
 Modelo de jogo sugerido: host simula inimigos/boss e manda `snapshot` a
@@ -247,9 +252,15 @@ host quando acertam, `acao` pros outros verem o golpe/magia; host anuncia
 `drop`/`inimigoMorto` e o próximo snapshot confirma o estado.
 
 **Morte e modo espectador:** `morte` marca `morto: true` na presença e
-no estado do time. Quem morre em time vira **espectador** no cliente
-(assiste um aliado vivo até o último do time cair ou a ida acabar);
-quem morre solo volta pro lobby pelo fluxo normal. Morto **não manda**
+no estado do time, e carrega `dados.causa` (nome do que matou, pra
+placa de derrota e pro aviso aos companheiros, que veem o corpo
+tombado onde caiu). Quem morre vê primeiro a **placa de derrota**
+(causa, loot no baú onde caiu, servos caídos na ida); em time com
+aliado vivo, escolhe **espectar o time** (câmera num companheiro,
+trocar de aliado, voltar pra base quando quiser pelo botão) ou
+voltar pra base direto. Solo, placa e volta pra base. **Time inteiro
+caído = derrota pra todos**: quem já espectava também vê a placa, com
+botão pra base — ninguém é jogado pro lobby sem ver o relato. Morto **não manda**
 relay de combate (`snapshot`/`drop`/`inimigoMorto`/`dano`/`acao`/
 `evento` são recusados com erro `morto`) — só `morte`/`respawn`. Se o
 host morre e há membro vivo, o servidor passa o bastão na hora pro

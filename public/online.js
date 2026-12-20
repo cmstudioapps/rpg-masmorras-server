@@ -527,12 +527,14 @@ function onlBuscarReiDemonio(){
 }
 window.__onlJogadoresNaLuta = function(){
   var lista = [{ token:"local", nome:player ? player.name : "Recruta",
+                 nivel:player ? (player.level || 1) : 1,
                  vidaMax:player ? Math.round(player.maxHp || 120) : 120 }];
   if (onlInstancia)
     Object.keys(onlRemotos).forEach(function(token){
       var r = onlRemotos[token];
       if (r.instanciaId === onlInstancia.id && !r.morto)
         lista.push({ token:token, nome:r.nome || "Recruta",
+                     nivel:r.nivel || 1,
                      vidaMax:r.vidaMax ||
                        Math.round(120 + 8 * Math.max(0, (r.nivel || 1) - 1)) });
     });
@@ -1053,6 +1055,7 @@ onlEspectadorEl.innerHTML =
   '<div class="onl-linha">' +
   '<button type="button" class="onl-esp-btn" id="onlEspAnterior">‹ Anterior</button>' +
   '<button type="button" class="onl-esp-btn" id="onlEspProximo">Próximo ›</button>' +
+  '<button type="button" class="onl-esp-btn" id="onlEspBase">Voltar pra base</button>' +
   "</div>";
 onlStage.appendChild(onlEspectadorEl);
 
@@ -3497,7 +3500,8 @@ function onlAtualizarEspectadorUI(){
     "Você caiu — espectando " + (alvo ? alvo.nome : "o time");
   onlEl("onlEspTexto").textContent =
     "Teu baú ficou onde você caiu, recruta. Se o time sair vivo, você " +
-    "volta com ele; se o último cair, todo mundo volta pro lobby." +
+    "volta com ele; se o último cair, derrota pra todo mundo. " +
+    "Dá pra voltar pra base quando quiser no botão." +
     (vivos.length > 1 ? " Troca de aliado nos botões, no clique ou no Tab." : "");
   onlEl("onlEspAnterior").disabled = vivos.length < 2;
   onlEl("onlEspProximo").disabled = vivos.length < 2;
@@ -3518,6 +3522,11 @@ onlEl("onlEspAnterior").addEventListener("click", function(){
 onlEl("onlEspProximo").addEventListener("click", function(){
   onlTrocarAliadoEspectado(1);
 });
+onlEl("onlEspBase").addEventListener("click", function(){
+  /* sair quando quiser: volta pra base, baú continua onde caiu */
+  onlSairEspectadorParaLobby("Você voltou pra base, recruta. " +
+    "Teu baú continua onde você caiu — volta lá e pega de volta.");
+});
 document.addEventListener("keydown", function(e){
   if (!onlEspectador || e.key !== "Tab") return;
   e.preventDefault();
@@ -3532,6 +3541,8 @@ function onlEntrarEspectador(){
   })[0] || vivos[0];
   onlEspectador = { alvo:alvo.token };
   onlCamEspectador = null;
+  document.body.classList.remove("morte-cinema");
+  hidePanel();
   document.body.classList.add("onl-espectando");
   /* fantasmas dos meus servos já sumiram: o aviso saiu no dieInDungeon,
      antes da mensagem de morte (morto não manda relay de combate) */
@@ -3553,6 +3564,39 @@ function onlSairEspectadorParaLobby(motivo){
   state = "playing";
   loadLobby(); /* wrapper manda respawn + sairInstancia e salva */
 }
+/* time inteiro caiu: quem já espectava também vê a placa de derrota
+ * (relato da própria queda guardado em ultimaMorte), com botão claro
+ * pra base — ninguém é jogado pro lobby sem ver o que aconteceu */
+function onlMostrarDerrotaTimeTodo(){
+  onlEspectador = null;
+  onlCamEspectador = null;
+  document.body.classList.remove("onl-espectando");
+  onlEspectadorEl.hidden = true;
+  state = "dead";
+  var m = (typeof ultimaMorte !== "undefined" && ultimaMorte) || {};
+  showPanel(
+    '<p class="death-kicker">DERROTA DO TIME' +
+      (m.dungeonNome ? " · " + esc(String(m.dungeonNome).toUpperCase()) : "") +
+      "</p>" +
+    "<h2>O time inteiro caiu, recruta.</h2>" +
+    (m.causa ? '<div class="death-cause">Quem te derrubou: <b>' +
+      esc(m.causa) + "</b></div>" : "") +
+    "<p>Ninguém sobrou de pé pra espectar. Os baús ficaram onde cada " +
+    "um caiu — arma, magias, nível e exército continuam teus.</p>" +
+    '<div class="death-report">' +
+      '<div class="death-card"><h3>Ficou no baú onde você caiu</h3>' +
+        (m.bauHtml || "<p>Teu baú ficou lá, recruta.</p>") + "</div>" +
+      '<div class="death-card"><h3>Servos caídos nesta ida</h3>' +
+        (m.caidosHtml || "<p>Nenhum servo caiu contigo nesta ida.</p>") + "</div>" +
+    "</div>" +
+    '<div class="btn-row"><button class="big-btn" id="respawnBtn">' +
+    "VOLTAR PRA BASE</button></div>");
+  overlayPanel.classList.add("death-panel");
+  document.getElementById("respawnBtn").addEventListener("click", function(){
+    document.body.classList.remove("morte-cinema");
+    hidePanel(); state = "playing"; loadLobby();
+  });
+}
 /* confere se ainda há aliado vivo pra espectar; troca de alvo se o
    atual caiu/saiu, e encerra pro lobby quando a ida acaba */
 function onlVerificarEspectador(){
@@ -3566,12 +3610,13 @@ function onlVerificarEspectador(){
     onlAtualizarEspectadorUI();
     return;
   }
-  /* ninguém vivo na instância: ou o time inteiro caiu, ou quem sobrou
-     saiu/desconectou e a ida acabou — nos dois casos, lobby junto */
+  /* ninguém vivo na instância: ou o time inteiro caiu (derrota pra
+     todos, placa na tela), ou quem sobrou saiu/desconectou e a ida
+     acabou (volta junto pro lobby) */
   var algumMorto = onlAliadosNaInstancia().some(function(r){ return r.morto; });
-  onlSairEspectadorParaLobby(algumMorto
-    ? "O time inteiro caiu, recruta. Todo mundo de volta ao lobby — os baús ficaram lá."
-    : "A ida acabou, recruta. Você voltou com o time pro lobby.");
+  if (algumMorto){ onlMostrarDerrotaTimeTodo(); return; }
+  onlSairEspectadorParaLobby(
+    "A ida acabou, recruta. Você voltou com o time pro lobby.");
 }
 
 function onlTratarMensagem(msg){
@@ -3740,9 +3785,10 @@ function onlTratarMensagem(msg){
     case "morte": {
       var rm = onlRemotos[msg.de];
       if (rm) rm.morto = true;
-      if (msg.nome && !onlEspectador) onlToast(msg.nome +
-        " caiu na masmorra e tá espectando o time, recruta. " +
-        "Se você cair também, todo mundo volta pro lobby.", "#ffb03a");
+      if (msg.nome && !onlEspectador) onlToast(msg.nome + " caiu" +
+        (msg.dados && msg.dados.causa ? " pra " + msg.dados.causa : "") +
+        " na masmorra e tá espectando o time, recruta. " +
+        "Se o time inteiro cair, derrota pra todo mundo.", "#ffb03a");
       /* era o aliado que eu espectava (ou o último vivo): troca/encerra */
       onlVerificarEspectador();
       onlAtualizarTimeUI();
@@ -4417,9 +4463,14 @@ function onlSerializarInimigo(e, idx){
     fearT:onlR1(e.fearT || 0), phase:e.phase || 0,
     seated:onlR1(e.seated || 0),
     reiNivel:e.reiNivel || 0, dmg:Math.round(e.dmg || 0),
+    avaliacaoUsos:e.avaliacaoUsos || 0,
+    avaliacaoLiberados:e.avaliacaoLiberados || 1,
+    pressaoNivel:e.pressaoNivel || 0,
     avaliacao:e.avaliacao ? {
       fase:e.avaliacao.fase, t:onlR1(Math.max(0, e.avaliacao.t)),
       alvoNome:String(e.avaliacao.alvoNome || "").slice(0, 24),
+      alvoNivel:e.avaliacao.alvoNivel || 0,
+      uso:e.avaliacao.uso || 0, criterio:e.avaliacao.criterio || "dano",
       bonus:e.avaliacao.bonus || 0,
       escudo:Math.round(e.escudoAvaliar || e.avaliacao.escudo || 0),
       escudoMax:Math.round(e.escudoAvaliarMax || e.avaliacao.escudoMax || 0) } : null,
@@ -4539,6 +4590,9 @@ function onlNovoInimigoRemoto(s){
     introY:s.introY || 0, swingT:s.swingT || 0, hopT:0,
     seated:s.seated || 0, reiNivel:s.reiNivel || 0,
     avaliacao:s.avaliacao || null, dmgBase:s.dmg || base.dmg,
+    avaliacaoUsos:s.avaliacaoUsos || 0,
+    avaliacaoLiberados:s.avaliacaoLiberados || 1,
+    pressaoNivel:s.pressaoNivel || 0,
     escudoAvaliar:s.avaliacao ? (s.avaliacao.escudo || 0) : 0,
     escudoAvaliarMax:s.avaliacao ? (s.avaliacao.escudoMax || 0) : 0
   };
@@ -4605,12 +4659,26 @@ function onlAplicarSnapshot(msg){
         definirReiDemonio(s.reiNivel, null, false); }
     if (s.dmg) e.dmg = s.dmg;
     var faseAntes = e.avaliacao ? e.avaliacao.fase : null;
+    var pressaoAntes = e.pressaoNivel || 0;
+    e.avaliacaoUsos = s.avaliacaoUsos || 0;
+    e.avaliacaoLiberados = s.avaliacaoLiberados || 1;
+    e.pressaoNivel = s.pressaoNivel || 0;
     e.avaliacao = s.avaliacao || null;
+    if (e.type === "demonio" && e.pressaoNivel > pressaoAntes)
+      onlToast("O Rei Demônio se sente pressionado, recruta: o Avaliar " +
+        e.avaliacaoLiberados + "/3 foi liberado" +
+        (e.avaliacaoLiberados === 2
+          ? " — e dessa vez ele escolhe o jogador mais forte do time."
+          : ".") + " Um Avaliar por vez, sem empilhar bônus.", "#ff8a7a");
     e.escudoAvaliar = e.avaliacao ? (e.avaliacao.escudo || 0) : 0;
     e.escudoAvaliarMax = e.avaliacao ? (e.avaliacao.escudoMax || 0) : 0;
     if (e.type === "demonio" && faseAntes !== (e.avaliacao && e.avaliacao.fase)){
       if (e.avaliacao && e.avaliacao.fase === "avaliando")
-        onlToast("O Rei Demônio avalia " + e.avaliacao.alvoNome +
+        onlToast("Avaliar " + (e.avaliacao.uso || 1) + "/3: o Rei " +
+          "Demônio avalia " + e.avaliacao.alvoNome +
+          (e.avaliacao.criterio === "forte"
+            ? " (o mais forte do time, Nv " + (e.avaliacao.alvoNivel || 1) + ")"
+            : " (quem mais bateu nele)") +
           " por 30s, recruta: 15% do golpe médio e da vida máxima " +
           "dele viram dano e escudo do Rei por 30s.", "#ffb03a");
       else if (e.avaliacao && e.avaliacao.fase === "bonus")
@@ -5320,29 +5388,51 @@ dieInDungeon = function(){
     if (vaiEspectar)
       onlEnviar({ type:"acao", acao:"servos", dados:{ servos:[] } });
     onlEnviar({ type:"morte", dados:{ cena:scene, sala:roomIdx,
-      espectando:vaiEspectar } });
+      espectando:vaiEspectar,
+      causa:(typeof ultimaMorte !== "undefined" && ultimaMorte)
+        ? String(ultimaMorte.causa || "").slice(0, 40) : "" } });
   }
   onlEnviarPresenca(true);
   onlAgendarSalvar(800);
   return r;
 };
 finishDeath = function(){
-  /* finishDeath do jogo cria o baú onde caiu e mostra o painel.
-     Em time: baú fica, painel some — especta quem sobrou vivo; se o
-     time inteiro já caiu, volta pro lobby junto sem painel.
-     Solo (ou sem time na instância): fluxo normal, painel e botão. */
+  /* finishDeath do jogo cria o baú onde caiu e mostra a placa de
+     derrota. Em time com aliado vivo: a placa fica primeiro (relato
+     da queda) e o jogador escolhe ESPECTAR O TIME ou VOLTAR PRA
+     BASE. Time inteiro caído: placa de derrota pra todos, botão pra
+     base. Solo: placa e volta pra base. */
   var emTimeNaIda = onlMorteEmTime;
   onlMorteEmTime = false;
   var r = origFinishDeath();
   onlAgendarSalvar(500);
   if (emTimeNaIda){
-    hidePanel();
-    if (!onlEntrarEspectador()){
-      /* último do time a cair: todo mundo volta pro lobby */
-      state = "playing";
-      loadLobby();
-      onlToast("O time inteiro caiu, recruta. Todo mundo de volta ao lobby — os baús ficaram lá.",
-        "#ffb03a");
+    var vivos = onlAliadosVivos();
+    var btnBase = document.getElementById("respawnBtn");
+    if (vivos.length && btnBase){
+      var linha = btnBase.parentNode;
+      var btnEsp = document.createElement("button");
+      btnEsp.className = "big-btn";
+      btnEsp.id = "espectarBtn";
+      btnEsp.textContent = "ESPECTAR O TIME";
+      linha.insertBefore(btnEsp, btnBase);
+      btnEsp.addEventListener("click", function(){
+        if (!onlEntrarEspectador()){
+          /* último vivo caiu enquanto lia a placa: derrota pra todos */
+          onlMostrarDerrotaTimeTodo();
+        }
+      });
+      var aviso = document.createElement("p");
+      aviso.className = "sub";
+      aviso.textContent = "Teu time continua lá dentro, recruta: " +
+        "especta os companheiros ou volta pra base quando quiser.";
+      linha.parentNode.insertBefore(aviso, linha);
+    } else if (!vivos.length){
+      var aviso2 = document.createElement("p");
+      aviso2.className = "sub";
+      aviso2.textContent = "O time inteiro caiu, recruta. " +
+        "Derrota pra todo mundo — os baús ficaram lá.";
+      if (btnBase) btnBase.parentNode.parentNode.insertBefore(aviso2, btnBase.parentNode);
     }
   }
   return r;
@@ -5872,7 +5962,14 @@ function onlDesenharRemoto(r){
       ctx.lineWidth = 2;
       ell(ctx, r.rx, r.ry + 27, 38, 13.5); ctx.stroke();
     }
-    if (r.morto) ctx.globalAlpha = 0.35;
+    if (r.morto){
+      /* companheiro caído: corpo tombado no chão, não fantasma em pé */
+      ctx.globalAlpha = 0.75;
+      ctx.save();
+      ctx.translate(r.rx, r.ry + 24);
+      ctx.rotate(1.32);
+      ctx.translate(-r.rx, -(r.ry + 24));
+    }
     drawPlayerFigure(ctx, r.rx, r.ry, 1, {
       skin:SKINS[r.skin] || SKINS.padrao, face:r.face, walk:r.walk,
       moving:r.andando, swingT:r.swingT,
@@ -5882,6 +5979,7 @@ function onlDesenharRemoto(r){
       hurt:false, roll:r.rollT > 0 ? 1 - r.rollT/0.32 : 0,
       castT:r.conjurando ? 0.2 : 0
     });
+    if (r.morto) ctx.restore();
     ctx.globalAlpha = 1;
   });
 }
@@ -6258,6 +6356,11 @@ window.__onl = {
         hudVisivel:!onlEspectadorEl.hidden,
         titulo:onlEl("onlEspTitulo").textContent
       } : null,
+      morte:(typeof ultimaMorte !== "undefined" && ultimaMorte) ? {
+        causa:ultimaMorte.causa, dungeon:ultimaMorte.dungeon,
+        sala:ultimaMorte.sala, hasLoot:!!ultimaMorte.hasLoot,
+        caidos:(ultimaMorte.caidos || []).map(function(f){ return f.name; })
+      } : null,
       bausMorte:deathChests.map(function(c){
         return { dungeon:c.dungeon, room:c.room, gold:c.gold,
                  potions:c.potions, mats:c.mats };
@@ -6266,7 +6369,8 @@ window.__onl = {
         var r = onlRemotos[t];
         return { token:t, nome:r.nome, ambiente:r.ambiente,
                  x:Math.round(r.rx * 10) / 10, y:Math.round(r.ry * 10) / 10,
-                 amostras:(r.onlAmostras || []).length,
+                 morto:!!r.morto,
+        amostras:(r.onlAmostras || []).length,
                  intervaloMs:r.onlIntervalo ? Math.round(r.onlIntervalo) : null,
                  nivel:r.nivel };
       }),
