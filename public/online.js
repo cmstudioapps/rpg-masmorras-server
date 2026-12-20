@@ -88,6 +88,16 @@ var onlSalvarPendente = false;
 var onlUltimoDraw = 0;
 
 var ONL_SESSAO_KEY = "rpg-masmorras-sessao-v1";
+/* Login lembrado (Caio, 2026-12-20): entrou uma vez neste servidor,
+ * nas próximas já está dentro — inclusive abrindo direto o endereço
+ * local outro dia, sem passar pelo global. O token fica neste
+ * aparelho (por origem) e a sessão mora no banco do servidor com
+ * validade longa que renova com o uso; "Sair" apaga os dois lados. */
+function onlSalvarSessao(expiraEm){
+  try{ localStorage.setItem(ONL_SESSAO_KEY, JSON.stringify({
+    session:onlSession, username:onlUsername,
+    expiraEm: expiraEm || null })); }catch(e){}
+}
 var ONL_DONO_KEY = "rpg-masmorras-dono-local-v1";
 var ONL_CONTA_KEY = "rpg-masmorras-conta-v1"; /* snapshot do herói no perfil */
 var ONL_SERVIDOR_KEY = "rpg-masmorras-servidor-v1";
@@ -360,6 +370,95 @@ function onlEnviar(obj){
   try{ onlWs.send(JSON.stringify(obj)); return true; }catch(e){ return false; }
 }
 function onlToast(msg, cor){ if (typeof toast === "function") toast(msg, cor || "#ffb03a"); }
+
+/* ---------------- movimento suave dos outros (Caio, 2026-12-20) ----------------
+ * "mesmo o ping baixo os personagem pulam": o ping era inocente. A
+ * posição desenhada perseguia o último pacote com suavização
+ * exponencial e o dead reckoning nunca ligava — a idade era calculada
+ * com performance.now() contra um vistoEm gravado com Date.now()
+ * (relógios diferentes: idade sempre negativa, cortada pra 0). Alvo
+ * parado entre pacotes + salto a cada pacote = andar aos pulos,
+ * medido em simulação: deslocamento por frame variando ±23% em
+ * combate e ±85% no lobby (ideal: constante).
+ *
+ * Agora cada entidade remota guarda um buffer de amostras com o
+ * timestamp DO EMISSOR (`em`, Date.now() de quem mandou) e a tela
+ * desenha um instante fixo no passado (atraso pequeno, proporcional
+ * ao intervalo entre pacotes), interpolando entre as duas amostras
+ * que cercam esse instante. Como o espaçamento entre amostras é o
+ * do emissor (não o da chegada, que o jitter embaralha), a
+ * velocidade desenhada é constante mesmo com pacote atrasado.
+ * Sem amostra futura (pacote atrasou além do buffer), extrapola
+ * pela velocidade relatada por no máximo 60 ms e para — nunca
+ * dispara pra frente. Correção de rota nunca teleporta: a posição
+ * desenhada alcança a calculada com velocidade extra limitada.
+ * O próprio personagem não passa por aqui: zero atraso no input. */
+function onlAmostra(ent, em, x, y, vx, vy){
+  var chegada = performance.now();
+  if (!isFinite(em) || em <= 0) em = Date.now(); /* cliente antigo: chegada vira carimbo */
+  var buf = ent.onlAmostras || (ent.onlAmostras = []);
+  var ultima = buf[buf.length - 1];
+  if (ultima && em <= ultima.em) return; /* fora de ordem/duplicada */
+  /* teleporte de verdade (portal/sala): buffer velho não desliza a tela */
+  if (ultima && (Math.abs(x - ultima.x) > 240 || Math.abs(y - ultima.y) > 240)){
+    buf.length = 0;
+    ent.rx = x; ent.ry = y;
+    if (ent.onlTx != null){ ent.x = x; ent.y = y; }
+  }
+  if (ultima){
+    var intervalo = em - ultima.em;
+    if (intervalo >= 16 && intervalo <= 1000)
+      ent.onlIntervalo = ent.onlIntervalo
+        ? ent.onlIntervalo * 0.7 + intervalo * 0.3 : intervalo;
+  }
+  buf.push({ em:em, x:x, y:y, vx:vx || 0, vy:vy || 0 });
+  while (buf.length > 24) buf.shift();
+  /* offset relógio do emissor -> meu performance.now(): o menor
+   * trânsito observado é a melhor estimativa; sobe devagar pra
+   * acompanhar deriva de relógio sem pular */
+  var offset = chegada - em;
+  if (ent.onlOffset == null || offset < ent.onlOffset) ent.onlOffset = offset;
+  else ent.onlOffset += Math.min(2, (offset - ent.onlOffset) * 0.02);
+}
+function onlPosicaoSuave(ent, agoraPerf, dt){
+  var buf = ent.onlAmostras;
+  if (!buf || !buf.length || ent.onlOffset == null) return null;
+  var atraso = onlClamp((ent.onlIntervalo || 66) * 1.7 + 50, 90, 320);
+  var rt = agoraPerf - ent.onlOffset - atraso; /* instante desenhado, relógio do emissor */
+  var a = null, b = null;
+  for (var i = 0; i < buf.length; i++){
+    if (buf[i].em <= rt) a = buf[i];
+    else { b = buf[i]; break; }
+  }
+  var px, py;
+  if (a && b){
+    var f = (rt - a.em) / Math.max(1, b.em - a.em);
+    px = a.x + (b.x - a.x) * f;
+    py = a.y + (b.y - a.y) * f;
+  } else if (a){
+    var extra = Math.min(0.06, Math.max(0, (rt - a.em) / 1000));
+    px = a.x + a.vx * extra;
+    py = a.y + a.vy * extra;
+  } else {
+    px = b.x; py = b.y;
+  }
+  /* poda: amostra velha demais não volta a ser usada */
+  while (buf.length > 2 && buf[1].em <= rt) buf.shift();
+  /* sem pulo em correção: se a posição calculada divergir da
+   * desenhada (extrapolou e a rota mudou), alcança com teto de
+   * velocidade extra em vez de teleportar */
+  var atualX = ent.onlTx != null ? ent.x : ent.rx;
+  var atualY = ent.onlTx != null ? ent.y : ent.ry;
+  if (atualX == null){ atualX = px; atualY = py; }
+  var dx = px - atualX, dy = py - atualY;
+  var dist = Math.hypot(dx, dy);
+  var passoMax = 620 * Math.max(0.001, dt || 0.016);
+  if (dist > passoMax && dist <= 240){
+    px = atualX + dx / dist * passoMax;
+    py = atualY + dy / dist * passoMax;
+  }
+  return { x:px, y:py };
+}
 
 /* ---------------- visual: placa de madeira, paleta do Tony ----------------
    Laranja do cabelo = ação, azul do moletom = secundário, pergaminho nos
@@ -1555,6 +1654,35 @@ window.__onlQr = { matriz:onlQrMatriz };
 
 /* troca de servidor: mesmo bloco guiado no login e nas configs
  * (pause). Ninguém digita IP no caminho principal (Caio, 2026-12-20). */
+/* Descoberta pelo servidor global (jogador só de celular, Caio
+ * 2026-12-20): o servidor da casa se anuncia no global; quem está
+ * logado no oficial e sai pela mesma rede vê o servidor aqui e entra
+ * com um toque — sem QR, sem outra tela, sem digitar nada. */
+var onlRedeGlobalCache = { em:0, servidores:[] };
+function onlBuscarServidoresRede(forcar){
+  if (onlServidor.detectado || !onlSession)
+    return Promise.resolve([]);
+  if (!forcar && Date.now() - onlRedeGlobalCache.em < 20000)
+    return Promise.resolve(onlRedeGlobalCache.servidores);
+  return onlFetch("/api/rede/procurar", {}).then(function(r){
+    var lista = (r.dados && r.dados.ok && r.dados.servidores) || [];
+    onlRedeGlobalCache = { em:Date.now(), servidores:lista };
+    window.__onlRedeGlobal = lista;
+    return lista;
+  }).catch(function(){ return onlRedeGlobalCache.servidores; });
+}
+function onlHtmlServidoresRede(lista){
+  if (!lista || !lista.length) return "";
+  return '<p class="onl-serv-explica"><b>Achei servidor nesta ' +
+    "Wi-Fi, recruta.</b> Toca pra entrar já logado, com teu " +
+    "progresso junto:</p>" + lista.map(function(v, i){
+      return '<button type="button" class="onl-btn menor" ' +
+        'data-rede-global="' + i + '">ENTRAR NO SERVIDOR DESTA REDE' +
+        (v.jogadores ? " (" + Number(v.jogadores) +
+          (Number(v.jogadores) === 1 ? " jogador" : " jogadores") + ")" : "") +
+        "</button>";
+    }).join("");
+}
 function onlHtmlAvancado(sufixo){
   return '<details class="onl-serv-avancado">' +
     "<summary>Avançado: abrir outro endereço</summary>" +
@@ -1589,7 +1717,7 @@ function onlHtmlBlocoServidor(sufixo){
       '<button type="button" class="onl-btn azul menor" ' +
       'id="onlServidorCopiar' + sufixo + '">COPIAR ENDEREÇO</button>' +
       '<button type="button" class="onl-btn azul menor" ' +
-      'id="onlServidorCompartilharBtn' + sufixo + '">COMPARTILHAR ENDEREÇO</button>' +
+      'id="onlServidorCompartilharBtn' + sufixo + '">MANDAR CONVITE PRO AMIGO</button>' +
       '<button type="button" class="onl-btn menor" ' +
       'id="onlServidorOficial' + sufixo + '">IR PRO SERVIDOR DO JOGO</button>' +
       '<div id="onlServidorVizinhos' + sufixo + '"></div>' +
@@ -1616,14 +1744,14 @@ function onlHtmlBlocoServidor(sufixo){
      * caminho principal no celular é mandar o jogador pra página de
      * erro. Principal aqui: QR da tela do host / último servidor. */
     return '<p class="onl-serv-status">Você está no servidor do jogo ' +
-      "(oficial)</p>" + explica + salvo +
-      '<p class="onl-serv-explica">Pra entrar no servidor de um amigo ' +
-      "nesta Wi-Fi, aponta a câmera do celular pro <b>QR code</b> que " +
-      "aparece na tela do computador que está rodando o jogo (login, " +
-      "pause ou botão Servidor no lobby dele). Ele abre o jogo já no " +
-      "servidor local, sem digitar nada. Nome de rede tipo " +
-      "masmorras.local não funciona no Android, por isso ele não é " +
-      "oferecido aqui.</p>" +
+      "(oficial)</p>" + explica +
+      '<div id="onlServidorRedeGlobal' + sufixo + '"></div>' + salvo +
+      '<p class="onl-serv-explica">Se um amigo estiver rodando o ' +
+      "servidor nesta mesma Wi-Fi, o jogo acha ele sozinho e mostra " +
+      "o botão aqui em cima — é só tocar, sem digitar nada. Não " +
+      "apareceu? Confere se vocês estão na mesma Wi-Fi e se o jogo " +
+      "está aberto lá. Também dá pra apontar a câmera pro <b>QR " +
+      "code</b> da tela dele, ou pedir o convite por mensagem.</p>" +
       onlHtmlAvancado(sufixo);
   }
   /* Descoberta automática (Caio, 2026-12-20): o servidor se anuncia
@@ -1632,6 +1760,7 @@ function onlHtmlBlocoServidor(sufixo){
    * direto — se houver servidor nesta rede, cai nele já detectado. */
   return '<p class="onl-serv-status">Você está no servidor do jogo ' +
     "(oficial)</p>" + explica +
+    '<div id="onlServidorRedeGlobal' + sufixo + '"></div>' +
     '<button type="button" class="onl-btn azul menor" ' +
     'id="onlServidorProcurarRede' + sufixo + '">PROCURAR SERVIDOR ' +
     "NESTA REDE</button>" + salvo +
@@ -1654,6 +1783,20 @@ function onlLigarBlocoServidor(sufixo){
       else onlToast(msg, "#ffb03a");
     }
     else onlToast(msg, "#ffb03a");
+  }
+  var caixaRede = onlEl("onlServidorRedeGlobal" + sufixo);
+  if (caixaRede){
+    onlBuscarServidoresRede(true).then(function(lista){
+      if (!document.body.contains(caixaRede)) return;
+      caixaRede.innerHTML = onlHtmlServidoresRede(lista);
+      caixaRede.querySelectorAll("[data-rede-global]").forEach(function(btn){
+        btn.addEventListener("click", function(){
+          var v = lista[Number(btn.getAttribute("data-rede-global"))];
+          if (v) onlAbrirServidorLocal(
+            String(v.endereco).replace(/^https?:\/\//, ""), avisar);
+        });
+      });
+    });
   }
   var btnSalvo = onlEl("onlServidorAbrirSalvo" + sufixo);
   if (btnSalvo) btnSalvo.addEventListener("click", function(){
@@ -1684,7 +1827,7 @@ function onlLigarBlocoServidor(sufixo){
     var txt = caixa.textContent.trim();
     if (navigator.share){
       navigator.share({ title:"RPG de Masmorras — servidor local",
-        text:"Entra no meu servidor local do RPG de Masmorras, na mesma Wi-Fi:",
+        text:"Entra no meu servidor do RPG de Masmorras aqui de casa, na mesma Wi-Fi. É só tocar no link:",
         url:txt }).catch(function(){});
     } else if (navigator.clipboard && navigator.clipboard.writeText){
       navigator.clipboard.writeText(txt).then(function(){
@@ -1833,6 +1976,29 @@ setInterval(function(){
           break;
         }
       }).catch(function(){});
+  } else if (!onlServidor.detectado){
+    if (Date.now() - onlUltimaBuscaVizinhos < 20000) return;
+    onlUltimaBuscaVizinhos = Date.now();
+    onlBuscarServidoresRede(true).then(function(lista){
+      for (var i = 0; i < lista.length; i++){
+        var v = lista[i];
+        var end = String(v.endereco || "").replace(/^https?:\/\//, "");
+        if (!end || end === location.host || onlConviteDispensado(end)) continue;
+        onlMostrarConviteServidor(end,
+          "Achei um servidor nesta Wi-Fi, recruta" +
+          (v.jogadores ? ", com " + Number(v.jogadores) +
+            (Number(v.jogadores) === 1 ? " jogador" : " jogadores") : "") +
+          ". Quer se juntar aos amigos na mesma rede? Teu login vai " +
+          "junto, sem digitar senha — e o ping cai pra quase nada.", end);
+        return;
+      }
+      if (onlServidor.endereco && onlServidor.endereco !== location.host)
+        onlMostrarConviteServidor(onlServidor.endereco,
+          "Você já jogou num servidor local, recruta (" +
+          onlEsc(onlServidor.endereco) + "). Se teus amigos estão nele " +
+          "nesta Wi-Fi, quer se juntar? Teu login vai junto, sem " +
+          "digitar senha.", onlServidor.endereco);
+    });
   } else if (onlServidor.endereco &&
              onlServidor.endereco !== location.host){
     onlMostrarConviteServidor(onlServidor.endereco,
@@ -1890,8 +2056,7 @@ function onlSubmeterConta(){
       onlSession = r.dados.session;
       onlUsername = r.dados.username || usuario;
       onlToken = onlUsername.toLowerCase();
-      try{ localStorage.setItem(ONL_SESSAO_KEY,
-        JSON.stringify({ session:onlSession, username:onlUsername })); }catch(e){}
+      onlSalvarSessao(r.dados.expiraEm);
       onlEl("onlSenha").value = "";
       onlDepoisDoLogin();
     }).catch(function(){
@@ -1930,8 +2095,9 @@ function onlSessaoCaiu(){
   try{ localStorage.removeItem(ONL_SESSAO_KEY); }catch(e){}
   onlRelogin = onlComecou;
   onlContaEl.hidden = false;
-  onlErroConta("Tua sessão expirou, recruta (o servidor pode ter reiniciado). " +
-    "Entra de novo que o progresso tá salvo na conta.");
+  onlErroConta("Tua sessão venceu ou foi encerrada, recruta. " +
+    "Entra de novo que o progresso tá salvo na conta — depois disso " +
+    "o login fica lembrado neste servidor.");
   if (onlUsername) onlEl("onlUsuario").value = onlUsername;
 }
 
@@ -2355,6 +2521,7 @@ function onlEnviarPresenca(forcar){
   if (!onlConectado || !player) return;
   var presenca = {
     type:"presenca",
+    em:Date.now(), /* carimbo do emissor: base do buffer de interpolação */
     x:onlR1(player.x), y:onlR1(player.y),
     vx:onlR1(player.vx || 0), vy:onlR1(player.vy || 0),
     nivel:player.level, skin:player.skin,
@@ -2372,6 +2539,7 @@ function onlEnviarPresenca(forcar){
     presenca.servos = visibleServants().filter(function(sv){ return !sv.dead; })
       .slice(0, 8).map(function(sv){
         return { id:sv.id, t:sv.type, x:Math.round(sv.x), y:Math.round(sv.y),
+                 vx:onlR1(sv.vx || 0), vy:onlR1(sv.vy || 0),
                  f:Math.round(sv.face * 100) / 100, w:onlR1(sv.walk),
                  b:sv.boss ? 1 : 0, r:sv.r, swing:onlR1(sv.swingT || 0),
                  hp:Math.round(sv.hp), maxHp:Math.round(sv.maxHp) };
@@ -2379,7 +2547,9 @@ function onlEnviarPresenca(forcar){
   } else if (onlComecou && (scene === "lobby" || scene === "biblioteca")){
     presenca.servos = [];
   }
-  var texto = JSON.stringify(presenca);
+  /* dedupe sem o carimbo: parado continua sem gastar broadcast */
+  var semEm = Object.assign({}, presenca); delete semEm.em;
+  var texto = JSON.stringify(semEm);
   var agora = onlAgora();
   if (!forcar && texto === onlUltimaPresenca &&
       agora - onlUltimaPresencaEm < 1000) return;
@@ -2421,7 +2591,9 @@ function onlAtualizarRemoto(p){
   /* teleporte (portal/sala): não desliza pela tela inteira */
   if (Math.abs(r.rx - r.tx) > 240 || Math.abs(r.ry - r.ty) > 240){
     r.rx = r.tx; r.ry = r.ty;
+    r.onlAmostras = [];
   }
+  onlAmostra(r, p.em, r.tx, r.ty, r.vx, r.vy);
   r.vistoEm = onlAgora();
   /* servos chamados no lobby/biblioteca viram fantasmas desenháveis;
    * lista vazia (dispensou/saiu) apaga na hora. Em instância/duelo os
@@ -2429,7 +2601,7 @@ function onlAtualizarRemoto(p){
   if (!r.instanciaId && !r.dueloId &&
       (r.ambiente === "lobby" || r.ambiente === "biblioteca")){
     if (Array.isArray(p.servos) && p.servos.length)
-      onlGuardarFantasmas(p.token, r.nome, p.servos.slice(0, 8));
+      onlGuardarFantasmas(p.token, r.nome, p.servos.slice(0, 8), p.em);
     else if (Array.isArray(p.servos))
       delete onlFantasmas[p.token];
   }
@@ -3302,7 +3474,7 @@ function onlConcluirInvocacao(){
           "#d9c2ff", 19);
   onlUltimoServosN = -1; /* fantasma pro oponente já */
   onlEnviar({ type:"acao", acao:"servos",
-    dados:{ servos:onlSerializarServos() } });
+    dados:{ em:Date.now(), servos:onlSerializarServos() } });
   onlAtualizarDueloHud();
   updateHUD();
 }
@@ -3325,7 +3497,7 @@ function onlFerirServoArena(sv, dmg, deX, deY){
     "(morte permanente é só na masmorra).", "#ffb03a");
   onlUltimoServosN = -1;
   onlEnviar({ type:"acao", acao:"servos",
-    dados:{ servos:onlSerializarServos() } });
+    dados:{ em:Date.now(), servos:onlSerializarServos() } });
   onlAtualizarDueloHud();
 }
 onlEl("onlInvocarBtn").addEventListener("click", onlAbrirInvocar);
@@ -3375,10 +3547,15 @@ function onlEnviarSnapshot(){
   var inimigos = enemies.map(onlSerializarInimigo);
   var tickSnap = ++onlTickSnapshot;
   var dadosSnap = {
+      em:Date.now(), /* carimbo do host pro buffer do convidado */
       cena:scene, sala:roomIdx, porta:!!doorOpen,
       bau:chest ? { x:chest.x, y:chest.y, r:chest.r,
                     opened:!!chest.opened, bossChest:!!chest.bossChest } : null,
-      projeteis:projectiles.slice(0,60).map(function(p){
+      /* só projétil de monstro: o amigável (meu e dos meus servos)
+       * já chega no convidado pela replicação visual — mandar aqui
+       * também desenharia a Bola de Fogo duas vezes */
+      projeteis:projectiles.filter(function(p){ return !p.friendly; })
+        .slice(0,60).map(function(p){
         return { kind:p.kind, x:onlR1(p.x), y:onlR1(p.y),
                  vx:onlR1(p.vx), vy:onlR1(p.vy), r:p.r,
                  friendly:!!p.friendly, life:onlR1(p.life || 1),
@@ -3478,11 +3655,20 @@ function onlAplicarSnapshot(msg){
       enemies[idx] = e;
     }
     var estavaVivo = !e.dead;
-    /* posição vira ALVO e o desenho interpola (antes teleportava a
-     * cada snapshot de 100 ms: inimigo andando aos pulos = lag) */
+    /* posição entra no buffer com carimbo do host e o desenho
+     * interpola no passado fixo (antes: alvo parado + perseguição
+     * exponencial a cada snapshot de 100 ms = inimigo aos pulos) */
     if (e.onlTx == null || Math.abs(e.x - s.x) > 260 ||
-        Math.abs(e.y - s.y) > 260){ e.x = s.x; e.y = s.y; }
+        Math.abs(e.y - s.y) > 260){ e.x = s.x; e.y = s.y; e.onlAmostras = []; }
     e.onlTx = s.x; e.onlTy = s.y;
+    var velEstX = e.onlUltimaAmostraX != null && dados.em && e.onlUltimoEm
+      ? (s.x - e.onlUltimaAmostraX) / Math.max(0.05, (dados.em - e.onlUltimoEm) / 1000) : 0;
+    var velEstY = e.onlUltimaAmostraY != null && dados.em && e.onlUltimoEm
+      ? (s.y - e.onlUltimaAmostraY) / Math.max(0.05, (dados.em - e.onlUltimoEm) / 1000) : 0;
+    onlAmostra(e, dados.em, s.x, s.y,
+               onlClamp(velEstX, -720, 720), onlClamp(velEstY, -720, 720));
+    e.onlUltimaAmostraX = s.x; e.onlUltimaAmostraY = s.y;
+    e.onlUltimoEm = dados.em || Date.now();
     e.face = s.face; e.walk = s.walk; e.t = s.t;
     e.hp = s.hp; e.maxHp = s.maxHp; e.r = s.r || e.r;
     e.state = s.state; e.stateT = s.stateT;
@@ -3553,7 +3739,7 @@ function onlAplicarSnapshot(msg){
     projectiles = meus.concat(doHost);
   }
   if (Array.isArray(dados.servos))
-    onlGuardarFantasmas(msg.de, msg.nome, dados.servos);
+    onlGuardarFantasmas(msg.de, msg.nome, dados.servos, dados.em);
   var agora = onlAgora();
   if (agora - onlUltimoObjetivoEm > 200){
     onlUltimoObjetivoEm = agora;
@@ -3677,7 +3863,7 @@ function onlDanoRemoto(msg){
   origHurtPlayer(Math.max(1, Math.round(onlNum(msg.quantidade,1))),
     onlNum(dados.deX, player.x), onlNum(dados.deY, player.y), null);
 }
-function onlGuardarFantasmas(token, nome, servos){
+function onlGuardarFantasmas(token, nome, servos, em){
   if (!token || token === onlToken) return;
   var antigos = (onlFantasmas[token] && onlFantasmas[token].servos) || [];
   onlFantasmas[token] = {
@@ -3685,19 +3871,115 @@ function onlGuardarFantasmas(token, nome, servos){
     servos:(servos || []).slice(0,12).map(function(s, i){
       var velho = antigos.filter(function(a){ return a.id === s.id; })[0] ||
                   antigos[i];
-      /* velocidade estimada do fantasma (mira adiantada dos meus
-       * servos ranged na arena) */
+      /* velocidade: relatada pelo dono quando vem; senão estimada
+       * (mira adiantada dos meus servos ranged na arena) */
       var agora = onlAgora();
       var dtG = velho && velho.em ? Math.max(0.08, (agora - velho.em) / 1000) : 0;
-      var vxG = dtG && velho.id === s.id ? (s.x - velho.x) / dtG : 0;
-      var vyG = dtG && velho.id === s.id ? (s.y - velho.y) / dtG : 0;
-      return { id:s.id, t:s.t, x:s.x, y:s.y, em:agora,
+      var vxG = isFinite(s.vx) ? s.vx
+        : (dtG && velho.id === s.id ? (s.x - velho.x) / dtG : 0);
+      var vyG = isFinite(s.vy) ? s.vy
+        : (dtG && velho.id === s.id ? (s.y - velho.y) / dtG : 0);
+      var fantasma = { id:s.id, t:s.t, x:s.x, y:s.y, em:agora,
                vx:onlClamp(vxG, -340, 340), vy:onlClamp(vyG, -340, 340),
                f:s.f, w:s.w, b:!!s.b, r:s.r,
                swing:s.swing || 0, hp:s.hp, maxHp:s.maxHp,
-               rx:velho ? velho.rx : s.x, ry:velho ? velho.ry : s.y };
+               rx:velho ? velho.rx : s.x, ry:velho ? velho.ry : s.y,
+               onlAmostras:velho && velho.id === s.id ? velho.onlAmostras : null,
+               onlOffset:velho && velho.id === s.id ? velho.onlOffset : null,
+               onlIntervalo:velho && velho.id === s.id ? velho.onlIntervalo : null };
+      onlAmostra(fantasma, em, s.x, s.y, fantasma.vx, fantasma.vy);
+      return fantasma;
     })
   };
+}
+/* ---------------- replicação visual de golpes/magias ----------------
+ * Bug do Caio (2026-12-20): Bola de Fogo aparecia pra quem atira e
+ * não pro oponente. A ação "magia" só levava floater+anel na posição
+ * de quem conjurou — projétil, raio, anel de gelo, rastro de dash,
+ * meteoro e o arco do golpe de arma nunca atravessavam. Dano já
+ * atravessava (proxy/relay), então o outro apanhava de magia
+ * invisível. Agora quem conjura/ataca captura o que NASCEU na
+ * conjuração (diff de projectiles/effects/meteors) e manda a cópia
+ * visual; quem recebe desenha sem colidir nem dar dano (dano
+ * continua pelo caminho de sempre, sem duplicar).
+ * Lobby idem (Caio, 2026-12-20): atirar magia no lobby não tem
+ * utilidade de combate, mas quem tá lá tem que VER — o visual
+ * atravessa pra todo mundo no lobby, sem dano nem colisão (a cópia
+ * já nasce dmg:0/onlVisual). Biblioteca já atravessava, porque ela
+ * é instância; o lobby era o único lugar sem relay. */
+function onlFotoVisuais(){
+  return { p:new Set(projectiles), e:new Set(effects), m:new Set(meteors) };
+}
+function onlNovosVisuais(foto){
+  var projeteis = projectiles.filter(function(p){
+    return !foto.p.has(p) && p.friendly && !p.onlVisual;
+  }).slice(0, 8).map(function(p){
+    return { kind:p.kind, x:onlR1(p.x), y:onlR1(p.y),
+             vx:onlR1(p.vx), vy:onlR1(p.vy), r:p.r, life:onlR1(p.life || 1),
+             blastRadius:p.blastRadius || 0, spellLevel:p.spellLevel || 1 };
+  });
+  var efeitos = effects.filter(function(f){
+    return !foto.e.has(f) &&
+      ["lightning","ring","dashTrail","intimidate","slash"].indexOf(f.kind) >= 0;
+  }).slice(0, 12).map(function(f){
+    var o = { kind:f.kind, t:onlR1(f.maxT || f.t || 0.25) };
+    ["x","y","x1","y1","x2","y2","r","maxR","dir","length","range","arc","level"]
+      .forEach(function(k){ if (isFinite(f[k])) o[k] = onlR1(f[k]); });
+    ["color","element","weaponKind"].forEach(function(k){
+      if (typeof f[k] === "string") o[k] = f[k].slice(0, 24);
+    });
+    return o;
+  });
+  var meteoros = meteors.filter(function(m){ return !foto.m.has(m); })
+    .slice(0, 24).map(function(m){
+      return { x:onlR1(m.x), y:onlR1(m.y), t:onlR1(m.t),
+               radius:m.radius || 96, spellLevel:m.spellLevel || 1 };
+    });
+  if (!projeteis.length && !efeitos.length && !meteoros.length) return null;
+  return { projeteis:projeteis, efeitos:efeitos, meteoros:meteoros };
+}
+/* onde o visual de golpe/magia atravessa: instância (masmorra e
+ * biblioteca), duelo e lobby (só desenho, sem dano) */
+function onlPodeReplicarVisual(){
+  return onlConectado && !!(onlInstancia || onlDuelo || scene === "lobby");
+}
+function onlEnviarVisuais(visuais){
+  if (!visuais || !onlPodeReplicarVisual()) return;
+  onlEnviar({ type:"acao", acao:"visual",
+    dados:{ cena:scene, sala:roomIdx, visuais:visuais } });
+}
+function onlReceberVisuais(dados){
+  var v = dados && dados.visuais;
+  if (!v || dados.cena !== scene) return;
+  if (scene !== "duelo" && scene !== "lobby" && scene !== "biblioteca" &&
+      dados.sala !== roomIdx) return;
+  (Array.isArray(v.projeteis) ? v.projeteis : []).slice(0, 8).forEach(function(p){
+    if (!p || !isFinite(p.x) || !isFinite(p.y)) return;
+    projectiles.push({ friendly:true, kind:String(p.kind || "fogo").slice(0, 16),
+      x:p.x, y:p.y, vx:onlNum(p.vx, 0), vy:onlNum(p.vy, 0),
+      r:onlClamp(onlNum(p.r, 10), 3, 40), dmg:0,
+      life:onlClamp(onlNum(p.life, 1), 0.05, 3),
+      blastRadius:onlNum(p.blastRadius, 0), spellLevel:p.spellLevel || 1,
+      onlVisual:true, onlRemoto:true });
+  });
+  (Array.isArray(v.efeitos) ? v.efeitos : []).slice(0, 12).forEach(function(f){
+    if (!f || ["lightning","ring","dashTrail","intimidate","slash"]
+        .indexOf(f.kind) < 0) return;
+    var o = { kind:f.kind, t:onlClamp(onlNum(f.t, 0.25), 0.05, 1.2) };
+    o.maxT = o.t;
+    ["x","y","x1","y1","x2","y2","r","maxR","dir","length","range","arc","level"]
+      .forEach(function(k){ if (isFinite(f[k])) o[k] = Number(f[k]); });
+    ["color","element","weaponKind"].forEach(function(k){
+      if (typeof f[k] === "string") o[k] = f[k].slice(0, 24);
+    });
+    effects.push(o);
+  });
+  (Array.isArray(v.meteoros) ? v.meteoros : []).slice(0, 24).forEach(function(m){
+    if (!m || !isFinite(m.x) || !isFinite(m.y)) return;
+    meteors.push({ x:m.x, y:m.y, t:onlClamp(onlNum(m.t, 0.6), 0.05, 3),
+      dmg:0, radius:onlClamp(onlNum(m.radius, 96), 20, 260),
+      spellLevel:m.spellLevel || 1, onlVisual:true });
+  });
 }
 function onlAcaoRemota(msg){
   var dados = msg.dados || {};
@@ -3709,10 +3991,15 @@ function onlAcaoRemota(msg){
     return;
   }
   if (msg.acao === "servos"){
-    onlGuardarFantasmas(msg.de, msg.nome, dados.servos || []);
+    onlGuardarFantasmas(msg.de, msg.nome, dados.servos || [], dados.em);
+    return;
+  }
+  if (msg.acao === "visual"){
+    onlReceberVisuais(dados);
     return;
   }
   if (msg.acao === "magia"){
+    onlReceberVisuais(dados); /* projétil/efeito/meteoro da conjuração */
     var magia = SPELLS[dados.magia];
     if (magia && isFinite(dados.x) && isFinite(dados.y) &&
         dados.cena === scene){
@@ -3814,6 +4101,9 @@ var origDraw = draw, origEnterDungeon = enterDungeon,
     origDrawPlayerInWorld = drawPlayerInWorld,
     origDrawServant = drawServant,
     origTryAttack = tryAttack, origTryRoll = tryRoll,
+    origTryServantCast = tryServantCast,
+    origUpdateServants = updateServants,
+    origUpdateMeteors = updateMeteors,
     origTryRaiseServant = tryRaiseServant,
     origUpdatePlayer = updatePlayer, origHurtServant = hurtServant;
 
@@ -4075,18 +4365,31 @@ drawServant = function(s){
   if (onlEspectador && servants.indexOf(s) >= 0) return;
   return origDrawServant(s);
 };
-/* magia de área conjurada por SERVO meu (gelo/intimidação): no duelo
- * o efeito tem que chegar no oponente, igual à magia do jogador */
+/* magia conjurada por SERVO meu: aviso + efeito de área chegam no
+ * outro lado igual à magia do jogador (projétil/efeito visual vai
+ * pelo diff em tryServantCast, aqui vai o floater e o medo/gelo) */
 window.__onlMagiaServo = function(id, sv, alvo, stats){
-  if (!onlDuelo || scene !== "duelo" || !onlConectado) return;
-  if (id !== "gelo" && id !== "intimidacao") return;
+  if (!onlPodeReplicarVisual()) return;
   onlEnviar({ type:"acao", acao:"magia",
     dados:{ magia:id, x:onlR1(sv.x), y:onlR1(sv.y),
-            cena:"duelo", sala:roomIdx,
+            cena:scene, sala:roomIdx,
             raio:id === "intimidacao" ? stats.fearRadius
-                 : stats.freezeRadius,
+                 : id === "gelo" ? stats.freezeRadius : 0,
             tempo:id === "intimidacao" ? stats.fearTime
-                  : stats.freezeTime } });
+                  : id === "gelo" ? stats.freezeTime : 0 } });
+};
+tryServantCast = function(s, foe){
+  var foto = onlPodeReplicarVisual() ? onlFotoVisuais() : null;
+  var r = origTryServantCast(s, foe);
+  if (foto && r) onlEnviarVisuais(onlNovosVisuais(foto));
+  return r;
+};
+updateServants = function(dt){
+  /* tiro de servo ranged e arco de arma de servo também atravessam */
+  var foto = onlPodeReplicarVisual() ? onlFotoVisuais() : null;
+  var r = origUpdateServants(dt);
+  if (foto) onlEnviarVisuais(onlNovosVisuais(foto));
+  return r;
 };
 castSpell = function(){
   window.__ultimoAtacanteServo = null;
@@ -4094,21 +4397,19 @@ castSpell = function(){
   if (onlDueloTravado() || (onlDuelo && onlDuelo.invocando)) return;
   var magiaAntes = player ? player.spell : null;
   var manaAntes = player ? player.mp : 0;
+  var foto = onlPodeReplicarVisual() ? onlFotoVisuais() : null;
   var r = origCastSpell();
-  if ((onlInstancia || onlDuelo) && onlConectado && magiaAntes &&
+  if (onlPodeReplicarVisual() && magiaAntes &&
       player && player.mp < manaAntes){
-    var agora = onlAgora();
-    if (agora - onlUltimaMagiaEm > 130){
-      onlUltimaMagiaEm = agora;
-      var stats = spellStats(magiaAntes);
-      onlEnviar({ type:"acao", acao:"magia",
-        dados:{ magia:magiaAntes, x:onlR1(player.x), y:onlR1(player.y),
-                cena:scene, sala:roomIdx,
-                raio:magiaAntes === "intimidacao" ? stats.fearRadius
-                     : magiaAntes === "gelo" ? stats.freezeRadius : 0,
-                tempo:magiaAntes === "intimidacao" ? stats.fearTime
-                      : magiaAntes === "gelo" ? stats.freezeTime : 0 } });
-    }
+    var stats = spellStats(magiaAntes);
+    onlEnviar({ type:"acao", acao:"magia",
+      dados:{ magia:magiaAntes, x:onlR1(player.x), y:onlR1(player.y),
+              cena:scene, sala:roomIdx,
+              visuais:foto ? onlNovosVisuais(foto) : null,
+              raio:magiaAntes === "intimidacao" ? stats.fearRadius
+                   : magiaAntes === "gelo" ? stats.freezeRadius : 0,
+              tempo:magiaAntes === "intimidacao" ? stats.fearTime
+                    : magiaAntes === "gelo" ? stats.freezeTime : 0 } });
   }
   return r;
 };
@@ -4121,16 +4422,42 @@ updateProjectiles = function(dt){
   projectiles.forEach(function(p){
     if (!p.onlRemoto && !p.onlLocal) p.onlLocal = true;
   });
-  if (!onlConvidadoAtivo()) return origUpdateProjectiles(dt);
+  /* projétil VISUAL (do outro jogador) só voa e explode em desenho:
+   * nunca colide nem dá dano aqui — dano vem pelo relay de sempre */
   var visuais = projectiles.filter(function(p){ return p.onlVisual; });
-  projectiles = projectiles.filter(function(p){ return !p.onlVisual; });
+  if (visuais.length)
+    projectiles = projectiles.filter(function(p){ return !p.onlVisual; });
   var r = origUpdateProjectiles(dt);
   visuais.forEach(function(p){
     p.life -= dt;
     p.x += p.vx * dt; p.y += p.vy * dt;
+    if (p.kind === "fogo" && Math.random() < 0.8)
+      particles.push({ x:p.x, y:p.y, vx:rand(-24,24), vy:rand(-24,24),
+        life:0.35, maxLife:0.35, size:rand(3,6), color:"#ff9d5c", grav:0, glow:true });
     if (p.life > 0 && p.x > WALL-6 && p.x < WW-WALL+6 &&
-        p.y > WALL-6 && p.y < WH-WALL+6)
+        p.y > WALL-6 && p.y < WH-WALL+6){
       projectiles.push(p);
+    } else if (p.kind === "fogo"){
+      ringFx(p.x, p.y, p.blastRadius || 70, "#ff7a2e", 0.4);
+      burst(p.x, p.y, "#ff9d5c", 22, 280);
+      SFX.boom();
+    }
+  });
+  return r;
+};
+updateMeteors = function(dt){
+  var visuais = meteors.filter(function(m){ return m.onlVisual; });
+  if (!visuais.length) return origUpdateMeteors(dt);
+  meteors = meteors.filter(function(m){ return !m.onlVisual; });
+  var r = origUpdateMeteors(dt);
+  visuais.forEach(function(m){
+    m.t -= dt;
+    if (m.t > 0){ meteors.push(m); return; }
+    var mlvl = m.spellLevel || 1;
+    SFX.boom(); shake = Math.max(shake, 5 + mlvl * 1.2);
+    ringFx(m.x, m.y, m.radius || 96, "#ff5a2e", 0.4);
+    burst(m.x, m.y, "#ff7a2e", 22 + mlvl * 7, 280 + mlvl * 24);
+    burst(m.x, m.y, "#8a6a44", 10 + mlvl * 4, 190 + mlvl * 18);
   });
   return r;
 };
@@ -4175,7 +4502,10 @@ raiseServant = function(corpse, stats){
 tryAttack = function(){
   if (onlDueloTravado() || (onlDuelo && onlDuelo.invocando)) return;
   window.__ultimoAtacanteServo = null;
-  return origTryAttack();
+  var foto = onlPodeReplicarVisual() ? onlFotoVisuais() : null;
+  var r = origTryAttack();
+  if (foto) onlEnviarVisuais(onlNovosVisuais(foto)); /* arco do golpe */
+  return r;
 };
 tryRoll = function(){
   if (onlDueloTravado() || (onlDuelo && onlDuelo.invocando)) return;
@@ -4243,15 +4573,14 @@ draw = function(){
     cam.zoom += (1.38 - cam.zoom) * 0.07;
   }
   onlSincronizarProxiesDuelo();
-  /* interpola inimigos do snapshot do host entre pacotes */
+  /* interpola inimigos do snapshot do host pelo buffer de amostras */
   if (onlConvidadoAtivo()){
     var agoraI = performance.now();
     var dtI = onlUltimoDraw ? Math.min(0.05, (agoraI - onlUltimoDraw)/1000) : 0.016;
-    var kI = Math.min(1, dtI * 12);
     enemies.forEach(function(e){
       if (e.dead || e.onlTx == null) return;
-      e.x += (e.onlTx - e.x) * kI;
-      e.y += (e.onlTy - e.y) * kI;
+      var posI = onlPosicaoSuave(e, agoraI, dtI);
+      if (posI){ e.x = posI.x; e.y = posI.y; }
       e.walk += dtI * 9;
     });
   }
@@ -4273,16 +4602,11 @@ draw = function(){
      * oponente é o alvo dos meus servos — se a posição congelasse fora
      * da tela, eles perseguiriam um fantasma parado (culling é só do
      * desenho, mais abaixo) */
-    /* interpolação com dead reckoning: o alvo anda pela velocidade
-     * relatada desde a última presença (teto de 120 ms de extrapolação)
-     * e a posição desenhada persegue esse alvo — sem pulos entre
-     * pacotes, mesmo se um atrasar */
-    var idadeR = Math.min(0.12, Math.max(0, (agora - (r.vistoEm || agora)) / 1000));
-    var alvoX = r.tx + (r.vx || 0) * idadeR;
-    var alvoY = r.ty + (r.vy || 0) * idadeR;
-    var k = Math.min(1, dt * 14);
-    r.rx += (alvoX - r.rx) * k;
-    r.ry += (alvoY - r.ry) * k;
+    /* buffer de interpolação com carimbo do emissor (ver
+     * onlPosicaoSuave): velocidade desenhada constante, sem pulo
+     * quando o pacote atrasa */
+    var posR = onlPosicaoSuave(r, agora, dt);
+    if (posR){ r.rx = posR.x; r.ry = posR.y; }
     if (r.andando) r.walk += dt * 10.5;
     r.swingT = Math.max(0, r.swingT - dt);
     r.rollT = Math.max(0, r.rollT - dt);
@@ -4299,11 +4623,8 @@ draw = function(){
     if ((scene === "lobby" || scene === "biblioteca") &&
         dono && (dono.instanciaId || dono.dueloId)) return;
     grupo.servos.forEach(function(s){
-      var idadeG = Math.min(0.12,
-        Math.max(0, (agora - (grupo.vistoEm || agora)) / 1000));
-      var k2 = Math.min(1, dt * 14);
-      s.rx += ((s.x + (s.vx || 0) * idadeG) - s.rx) * k2;
-      s.ry += ((s.y + (s.vy || 0) * idadeG) - s.ry) * k2;
+      var posG = onlPosicaoSuave(s, agora, dt);
+      if (posG){ s.rx = posG.x; s.ry = posG.y; }
       desenhar.push({ y:s.ry, fantasma:s, donoNome:grupo.nome, donoToken:token });
     });
   });
@@ -4726,12 +5047,12 @@ document.addEventListener("click", function(e){
 /* Relay rápido (lag da arena, Caio 2026-12-19): presença e servos
  * iam no timer de 500 ms = 2 Hz — o oponente e os servos dele
  * andavam aos pulos, sensação de lag terrível mesmo com FPS ok.
- * Agora: duelo/instância manda presença a cada 50 ms e servos a
- * cada ~66 ms (servidor repassa a 20 Hz, só quem mudou); lobby
- * continua leve a 5 Hz. Presença parada é deduplicada. */
+ * Agora: duelo/instância manda presença a cada ~33 ms e servos a
+ * cada ~66 ms; lobby a cada 100 ms (parado é deduplicado). O buffer
+ * de interpolação com carimbo do emissor faz o resto. */
 setInterval(function(){
   var emCombate = !!(onlDuelo || onlInstancia);
-  if (emCombate || (onlAgora() - onlUltimaPresencaEm >= 200))
+  if (emCombate || (onlAgora() - onlUltimaPresencaEm >= 100))
     onlEnviarPresenca(false);
   if ((onlInstancia || onlDuelo) && onlConectado && player && onlComecou &&
       !onlEspectador && scene !== "lobby" &&
@@ -4743,10 +5064,10 @@ setInterval(function(){
       onlUltimoServosEm = agora;
       onlUltimoServosN = n;
       onlEnviar({ type:"acao", acao:"servos",
-        dados:{ servos:onlSerializarServos() } });
+        dados:{ em:Date.now(), servos:onlSerializarServos() } });
     }
   }
-}, 50);
+}, 33);
 
 setInterval(function(){
   if (onlPendenteEntrar && onlComecou &&
@@ -4845,8 +5166,7 @@ document.addEventListener("visibilitychange", function(){
         onlSession = r.dados.session;
         onlUsername = r.dados.username || passe.username;
         onlToken = onlUsername.toLowerCase();
-        try{ localStorage.setItem(ONL_SESSAO_KEY,
-          JSON.stringify({ session:onlSession, username:onlUsername })); }catch(e){}
+        onlSalvarSessao(r.dados.expiraEm);
         onlErroConta("");
         onlDepoisDoLogin();
         setTimeout(function(){
@@ -4894,8 +5214,13 @@ document.addEventListener("visibilitychange", function(){
     }
     onlUsername = r.dados.username || onlUsername;
     onlToken = onlUsername.toLowerCase();
+    onlSalvarSessao(r.dados.expiraEm);
     onlErroConta("");
     onlDepoisDoLogin();
+    setTimeout(function(){
+      onlToast("Bem-vindo de volta, " + onlUsername +
+        " — login lembrado neste servidor, recruta.", "#7be495");
+    }, 900);
   }).catch(function(){
     onlEl("onlContaBtn").disabled = false;
     onlModoContaUI("entrar");
@@ -4927,7 +5252,10 @@ window.__onl = {
       remotos:Object.keys(onlRemotos).map(function(t){
         var r = onlRemotos[t];
         return { token:t, nome:r.nome, ambiente:r.ambiente,
-                 x:Math.round(r.rx), y:Math.round(r.ry), nivel:r.nivel };
+                 x:Math.round(r.rx * 10) / 10, y:Math.round(r.ry * 10) / 10,
+                 amostras:(r.onlAmostras || []).length,
+                 intervaloMs:r.onlIntervalo ? Math.round(r.onlIntervalo) : null,
+                 nivel:r.nivel };
       }),
       camera:{ x:Math.round(cam.x), y:Math.round(cam.y),
                zoom:Math.round(cam.zoom*100)/100 },

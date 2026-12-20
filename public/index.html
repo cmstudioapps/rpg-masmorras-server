@@ -792,6 +792,10 @@
   .panel.command-panel{max-width:1120px;background:linear-gradient(180deg,#6e4520,#54331a);
     border:5px solid #2a1a12;border-radius:10px 24px 12px 26px;color:#f7ead2}
   .command-panel h2{color:#ffb03a;text-shadow:2px 3px 0 #2a1a12}
+  /* FECHAR sempre à vista também no PC: a mesa é longa e o botão morava
+     no fim da rolagem (medido: 1847px numa janela de 768px) */
+  .command-panel .btn-row{position:sticky;bottom:-14px;z-index:3;
+    background:#54331a;padding:10px 0 14px;margin-top:10px}
   .command-panel p{color:#f3e5c3}
   .command-presets{display:flex;flex-wrap:wrap;gap:9px;justify-content:center;margin:12px 0}
   .command-layout{display:grid;grid-template-columns:330px minmax(0,1fr);gap:16px;text-align:left}
@@ -5438,7 +5442,7 @@ function openArmyCommand(selectedId, returnTo){
     : '<div class="fallen-list"><h3>Mural dos caídos</h3><p>Nenhum nome riscado ainda. Mantém assim, recruta.</p></div>';
 
   showPanel(
-    "<h2>Mesa de Guerra</h2>" +
+    panelHead("Mesa de Guerra") +
     (touchMode
       ? "<p>Marca as ordens do <b>exército todo</b>, ou toca num servo do time pra exceção e equipamento dele.</p>"
       : "<p>Ordens marcadas valem pro <b>exército todo</b>. Seleciona um servo pra criar exceção só pra ele, equipar magia aprendida e entregar arma reserva. " +
@@ -5492,6 +5496,30 @@ function openArmyCommand(selectedId, returnTo){
     '<div class="btn-row"><button class="big-btn" id="commandClose">FECHAR A MESA</button></div>',
     true);
   overlayPanel.classList.add("command-panel");
+
+  /* fechar ligado PRIMEIRO, antes de retrato/ordem/equipamento: se algo
+     ali embaixo quebrar, a mesa nunca fica sem saída. E nunca mudo: se
+     voltar pro pause falhar por qualquer motivo, fecha pro jogo e avisa. */
+  function fecharMesa(){
+    overlayPanel.classList.remove("command-panel");
+    try{
+      if (commandReturn === "pause") showPause();
+      else closeToGame();
+    }catch(err){
+      closeToGame();
+      toast("A mesa fechou, recruta, mas deu um tropeço voltando (" +
+            (err && err.message ? err.message : "erro desconhecido") + ").",
+            "#ffb03a");
+      return;
+    }
+    if (state === "panel"){ /* rede de segurança: nunca preso na mesa */
+      closeToGame();
+      toast("A mesa fechou, recruta.", "#ffb03a");
+    }
+  }
+  document.getElementById("commandClose").addEventListener("click", fecharMesa);
+  var closeX = document.getElementById("panelClose");
+  if (closeX) closeX.addEventListener("click", fecharMesa);
 
   /* retratos desenhados no mesmo traço */
   overlayPanel.querySelectorAll("[data-portrait]").forEach(function(cv){
@@ -5589,21 +5617,15 @@ function openArmyCommand(selectedId, returnTo){
       openArmyCommand(commandSelected, commandReturn);
     });
   });
-  document.getElementById("commandClose").addEventListener("click", function(){
-    overlayPanel.classList.remove("command-panel");
-    if (commandReturn === "pause") showPause();
-    else closeToGame();
-  });
-  var close = document.getElementById("panelClose");
-  if (close) close.addEventListener("click", function(){
-    overlayPanel.classList.remove("command-panel");
-    if (commandReturn === "pause") showPause();
-    else closeToGame();
-  });
 }
 
 function showPause(){
-  if (state !== "playing" && state !== "paused" && state !== "controls") return;
+  /* "panel" entra: a Mesa de Guerra aberta pelo pause volta pra cá ao
+     fechar — sem isso o FECHAR A MESA clicava e nada acontecia, porque
+     na mesa o estado é "panel" e a guarda recusava em silêncio. Quem
+     chama showPause por tecla/botão já filtra o estado antes. */
+  if (state !== "playing" && state !== "paused" && state !== "controls" &&
+      state !== "panel") return;
   state = "paused";
   keySettingsOpen = false;
   listeningKeyAction = null;
@@ -14267,6 +14289,6 @@ updateHUD();
 updateObjective();
 requestAnimationFrame(frame);
 </script>
-<script src="online.js?v=20261220m"></script>
+<script src="online.js?v=20261220r"></script>
 </body>
 </html>

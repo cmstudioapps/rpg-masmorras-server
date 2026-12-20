@@ -50,7 +50,7 @@ const PROTOCOLO_VERSAO = 1;
 const MAX_TIME = 4;                       // time de até 4, por clique no lobby
 const CONVITE_TTL_MS = Number(process.env.RPG_CONVITE_TTL_MS || 30_000);
 const CONVITE_COOLDOWN_MS = Number(process.env.RPG_CONVITE_COOLDOWN_MS || 12_000);
-const PRESENCA_TICK_MS = 50;              // broadcast de presença a ~20 Hz (só quem mudou)
+const PRESENCA_TICK_MS = 16;              // broadcast de presença coalescido (só quem mudou); tick de 50 ms quantizava a chegada e fazia o remoto pular
 const PERFIL_MAX_BYTES = 512 * 1024;      // teto do JSON de progresso salvo
 const PERFIL_MAX_CHAVES = 200;
 const WS_MAX_PAYLOAD = 512 * 1024;        // frame maior que isso derruba a conexão
@@ -96,6 +96,15 @@ db.exec(`
     criado_em    TEXT NOT NULL,
     ultimo_uso   TEXT
   );
+  CREATE TABLE IF NOT EXISTS sessoes (
+    token_hash   TEXT PRIMARY KEY,              -- só o hash; o token puro fica no aparelho
+    username_key TEXT NOT NULL,
+    username     TEXT NOT NULL,
+    criado_em    INTEGER NOT NULL,              -- ms
+    expira_em    INTEGER NOT NULL,              -- ms; renova com o uso (janela deslizante)
+    ultimo_uso   INTEGER NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS sessoes_conta ON sessoes (username_key, criado_em);
   CREATE TABLE IF NOT EXISTS sincronizacao (
     username_key TEXT PRIMARY KEY,              -- conta deste servidor ligada ao global
     token        TEXT NOT NULL,                 -- token de sync emitido pelo global (só desta conta)
@@ -195,26 +204,64 @@ function validarCredenciais(username, password) {
   return null;
 }
 
-// Sessões em memória (reiniciar o servidor pede login de novo; o progresso
-// fica salvo no banco). Token opaco de 32 bytes, validade de 30 dias.
-const sessoes = new Map(); // token -> { key, username, expira }
-const SESSAO_MS = 30 * 24 * 60 * 60 * 1000;
+/* Sessões persistentes (Caio, 2026-12-20: "a rota lembrar do login
+ * sempre se o usuario for pra mesma rede com os amigos"). Antes a
+ * sessão vivia só na memória: reiniciar o servidor (deploy, queda de
+ * luz na casa do amigo) deslogava todo mundo e abrir o endereço local
+ * outro dia pedia senha de novo. Agora a sessão mora no SQLite — só o
+ * HASH do token, igual sync_tokens — e sobrevive a restart nos dois
+ * servidores (global e local). Token opaco de 32 bytes no aparelho,
+ * validade de 90 dias com janela deslizante: usar renova, então quem
+ * joga sempre nunca vê tela de login; quem some por 90 dias entra de
+ * novo. Revogável de verdade: "Sair" apaga a linha aqui e o token do
+ * aparelho. Teto de 10 sessões por conta (aparelhos), as mais velhas
+ * caem — token vazado não vira porta eterna nem lista infinita. */
+const SESSAO_MS = Number(process.env.RPG_SESSAO_MS || 90 * 24 * 60 * 60 * 1000);
+const SESSAO_RENOVA_MS = Math.floor(SESSAO_MS / 3); // renova quando falta < 1/3
+const SESSAO_MAX_POR_CONTA = 10;
+const hashSessao = t => crypto.createHash('sha256').update(String(t)).digest('hex');
+const stmtSessao = {
+  inserir: db.prepare(`INSERT INTO sessoes
+      (token_hash, username_key, username, criado_em, expira_em, ultimo_uso)
+      VALUES (@hash, @key, @username, @agora, @expira, @agora)`),
+  buscar: db.prepare('SELECT * FROM sessoes WHERE token_hash = ?'),
+  renovar: db.prepare('UPDATE sessoes SET expira_em = @expira, ultimo_uso = @agora WHERE token_hash = @hash'),
+  tocar: db.prepare('UPDATE sessoes SET ultimo_uso = @agora WHERE token_hash = @hash'),
+  apagar: db.prepare('DELETE FROM sessoes WHERE token_hash = ?'),
+  podarVencidas: db.prepare('DELETE FROM sessoes WHERE expira_em < ?'),
+  podarConta: db.prepare(`DELETE FROM sessoes WHERE username_key = @key AND token_hash NOT IN
+      (SELECT token_hash FROM sessoes WHERE username_key = @key
+       ORDER BY criado_em DESC LIMIT ${SESSAO_MAX_POR_CONTA})`),
+};
 function criarSessao(key, username) {
   const token = crypto.randomBytes(32).toString('hex');
-  sessoes.set(token, { key, username, expira: Date.now() + SESSAO_MS });
+  const agora = Date.now();
+  stmtSessao.inserir.run({ hash: hashSessao(token), key, username,
+    agora, expira: agora + SESSAO_MS });
+  stmtSessao.podarConta.run({ key });
   return token;
 }
 function sessaoValida(token) {
   if (typeof token !== 'string' || !token) return null;
-  const s = sessoes.get(token);
+  const hash = hashSessao(token);
+  const s = stmtSessao.buscar.get(hash);
   if (!s) return null;
-  if (s.expira < Date.now()) { sessoes.delete(token); return null; }
-  return s;
+  const agora = Date.now();
+  if (s.expira_em < agora) { stmtSessao.apagar.run(hash); return null; }
+  let expira = s.expira_em;
+  if (expira - agora < SESSAO_RENOVA_MS) {
+    expira = agora + SESSAO_MS; // janela deslizante: usar renova
+    stmtSessao.renovar.run({ hash, expira, agora });
+  } else if (agora - s.ultimo_uso > 24 * 60 * 60 * 1000) {
+    stmtSessao.tocar.run({ hash, agora }); // no máx. 1 escrita/dia por sessão
+  }
+  return { key: s.username_key, username: s.username, expira };
 }
-setInterval(() => { // faxina ocasional de sessões vencidas
-  const t = Date.now();
-  for (const [token, s] of sessoes) if (s.expira < t) sessoes.delete(token);
-}, 60 * 60 * 1000).unref();
+function encerrarSessao(token) {
+  if (typeof token === 'string' && token) stmtSessao.apagar.run(hashSessao(token));
+}
+stmtSessao.podarVencidas.run(Date.now());
+setInterval(() => stmtSessao.podarVencidas.run(Date.now()), 60 * 60 * 1000).unref();
 
 // Rate limit básico por IP. Atrás do túnel todo mundo chega de 127.0.0.1,
 // então o IP real vem do cabeçalho do proxy quando ele existe.
@@ -544,12 +591,119 @@ function respostaLoginTicket(res, conta) {
   if (avisoSync) stmtSync.consumirAviso.run({ key: conta.username_key });
   return enviarJson(res, 200, { ok: true, username: conta.username,
     session: criarSessao(conta.username_key, conta.username),
+    expiraEm: Date.now() + SESSAO_MS,
     sincronizacao: { ligado: !!ligacao, aviso: avisoSync } });
+}
+
+/* Descoberta pelo servidor global — jogador só de celular (Caio,
+ * 2026-12-20): masmorras.local não resolve no Android e QR exige outra
+ * tela. O navegador também não deixa a página https oficial sondar a
+ * rede de casa (mixed content; Local Network Access é permissão nova
+ * e ainda não é caminho confiável no Chrome Android), PWA/service
+ * worker não mudam isso e WebRTC só expõe candidatos .local
+ * ofuscados. Então quem faz a ponte é o servidor global:
+ *  - todo servidor com endereço de rede de casa se anuncia no global
+ *    a cada 15 s (só endereço privado RFC1918 + nº de jogadores;
+ *    nome genérico, nunca hostname da máquina);
+ *  - o global guarda a presença por 45 s junto do IP público de onde
+ *    o anúncio chegou;
+ *  - quem abre o jogo oficial LOGADO e sai pelo MESMO IP público
+ *    (mesma Wi-Fi) vê "servidor nesta rede" e entra com um toque.
+ * Privacidade: endereço da casa só aparece pra conta logada saindo
+ * pelo mesmo IP público, e some em 45 s sem anúncio. Ressalva honesta:
+ * rede com IP público compartilhado (CGNAT de operadora, escola,
+ * shopping) pode mostrar o servidor pra estranho da mesma saída —
+ * ele só entra se estiver de fato na mesma rede local, e o endereço
+ * é um IP privado genérico. ANUNCIAR_REDE=0 desliga o anúncio
+ * (opt-out de quem hospeda). O registro tem segredo por servidor:
+ * ninguém sequestra nem apaga o anúncio dos outros. */
+const REDE_TTL_MS = Number(process.env.RPG_REDE_TTL_MS || 45_000);
+const presencasRede = new Map(); // id -> { ipPublico, segredoHash, enderecos, jogadores, expira }
+const registrosRede = new Map(); // ip -> [timestamps] (anti-spam)
+function ehIpRedeCasa(ip) {
+  const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(String(ip || ''));
+  if (!m || m.slice(1).some(x => Number(x) > 255)) return false;
+  const a = Number(m[1]), b = Number(m[2]);
+  return a === 10 || (a === 192 && b === 168) || (a === 172 && b >= 16 && b <= 31);
+}
+function enderecosRedeCasa() {
+  return ipsRedeLocal().filter(ehIpRedeCasa).map(ip => `http://${ip}:${PORT}/`);
+}
+function presencasRedeAtivas(ipPublico) {
+  const agora = Date.now();
+  const lista = [];
+  for (const [id, p] of presencasRede) {
+    if (p.expira < agora) { presencasRede.delete(id); continue; }
+    if (p.ipPublico === ipPublico)
+      lista.push({ endereco: p.enderecos[0], enderecos: p.enderecos,
+        jogadores: p.jogadores });
+  }
+  return lista;
+}
+const anuncioSegredo = crypto.randomBytes(24).toString('hex');
+async function anunciarRedeNoGlobal() {
+  if (process.env.ANUNCIAR_REDE === '0' || SERVIDOR_GLOBAL === '0') return;
+  const enderecos = enderecosRedeCasa();
+  if (!enderecos.length) return; // sem rede de casa (nuvem): nada a anunciar
+  try {
+    await fetchGlobal('/api/rede/registrar', { method: 'POST',
+      body: JSON.stringify({ id: descobertaId, segredo: anuncioSegredo,
+        enderecos,
+        jogadores: typeof jogadores !== 'undefined' ? jogadores.size : 0 }) });
+  } catch { /* global fora: tenta de novo no próximo ciclo, sem ruído */ }
+}
+function iniciarAnuncioRede() {
+  if (process.env.ANUNCIAR_REDE === '0' || SERVIDOR_GLOBAL === '0') return;
+  setTimeout(anunciarRedeNoGlobal, 1000).unref();
+  setInterval(anunciarRedeNoGlobal, 15_000).unref();
 }
 
 async function tratarApi(req, res, url) {
   const rota = url.pathname;
   try {
+    if (rota === '/api/rede/registrar' && req.method === 'POST') {
+      const ip = ipDoPedido(req);
+      const agora = Date.now();
+      const recentes = (registrosRede.get(ip) || []).filter(t => agora - t < 60_000);
+      recentes.push(agora); registrosRede.set(ip, recentes);
+      if (recentes.length > 30)
+        return enviarJson(res, 429, { ok: false, erro: 'Anúncios demais.' });
+      let dados;
+      try { dados = await lerJson(req, 4096); }
+      catch { return enviarJson(res, 400, { ok: false, erro: 'Pedido inválido.' }); }
+      const id = String((dados && dados.id) || '');
+      const segredo = String((dados && dados.segredo) || '');
+      if (!/^[a-z0-9-]{8,64}$/i.test(id) || segredo.length < 32)
+        return enviarJson(res, 400, { ok: false, erro: 'Pedido inválido.' });
+      const enderecos = [];
+      for (const bruto of (Array.isArray(dados.enderecos) ? dados.enderecos : []).slice(0, 4)) {
+        let u; try { u = new URL(String(bruto)); } catch { continue; }
+        if (u.protocol !== 'http:' || !ehIpRedeCasa(u.hostname)) continue;
+        const porta = Number(u.port || 80);
+        if (!(porta > 0 && porta < 65536)) continue;
+        const limpo = `http://${u.hostname}:${porta}/`;
+        if (!enderecos.includes(limpo)) enderecos.push(limpo);
+      }
+      if (!enderecos.length)
+        return enviarJson(res, 400, { ok: false,
+          erro: 'Só endereço de rede de casa pode ser anunciado.' });
+      const existente = presencasRede.get(id);
+      if (existente && existente.expira > agora &&
+          existente.segredoHash !== hashTexto(segredo))
+        return enviarJson(res, 403, { ok: false, erro: 'Esse anúncio é de outro servidor.' });
+      presencasRede.set(id, { ipPublico: ip, segredoHash: hashTexto(segredo),
+        enderecos, jogadores: Math.max(0, Math.min(200, Number(dados.jogadores) || 0)),
+        expira: agora + REDE_TTL_MS });
+      return enviarJson(res, 200, { ok: true, expiraEmSeg: Math.round(REDE_TTL_MS / 1000) });
+    }
+    if (rota === '/api/rede/procurar' && req.method === 'GET') {
+      // só conta logada, e só servidor anunciado da mesma saída pública
+      const s = sessaoValida(tokenBearer(req));
+      if (!s) return enviarJson(res, 401, { ok: false,
+        erro: 'Entra na tua conta pra procurar servidor nesta rede, recruta.' });
+      return enviarJson(res, 200, { ok: true,
+        servidores: presencasRedeAtivas(ipDoPedido(req)) });
+    }
     if (rota === '/api/ticket/emitir' && req.method === 'POST') {
       const s = sessaoValida(tokenBearer(req));
       if (!s) return enviarJson(res, 401, { ok: false,
@@ -730,7 +884,7 @@ async function tratarApi(req, res, url) {
       if (req.method !== 'GET') return enviarJson(res, 405, { ok: false, erro: 'Método não permitido.' });
       const s = sessaoValida(tokenBearer(req));
       if (!s) return enviarJson(res, 401, { ok: false, erro: 'Sessão expirada. Entre de novo.' });
-      return enviarJson(res, 200, { ok: true, username: s.username });
+      return enviarJson(res, 200, { ok: true, username: s.username, expiraEm: s.expira });
     }
 
     if (rota === '/api/perfil') {
@@ -782,11 +936,10 @@ async function tratarApi(req, res, url) {
 
     if (rota === '/api/logout') {
       if (req.method !== 'POST') return enviarJson(res, 405, { ok: false, erro: 'Método não permitido.' });
-      const bearer = tokenBearer(req);
-      if (bearer) sessoes.delete(bearer);
+      encerrarSessao(tokenBearer(req)); // sair revoga de verdade, no banco
       try {
         const dados = await lerJson(req, 4096);
-        if (dados && typeof dados.session === 'string') sessoes.delete(dados.session);
+        if (dados && typeof dados.session === 'string') encerrarSessao(dados.session);
       } catch { /* logout sem corpo válido continua valendo */ }
       return enviarJson(res, 200, { ok: true });
     }
@@ -819,7 +972,7 @@ async function tratarApi(req, res, url) {
             return enviarJson(res, 409, { ok: false, erro: 'Esse nome de usuário já existe. Escolha outro ou faça login.' });
           throw e;
         }
-        return enviarJson(res, 201, { ok: true, username, session: criarSessao(key, username) });
+        return enviarJson(res, 201, { ok: true, username, session: criarSessao(key, username), expiraEm: Date.now() + SESSAO_MS });
       }
 
       // login: roda o scrypt mesmo se o usuário não existe, pra não vazar quem tem conta
@@ -864,7 +1017,7 @@ async function tratarApi(req, res, url) {
       const avisoSync = ligacao && ligacao.aviso ? ligacao.aviso : null;
       if (avisoSync) stmtSync.consumirAviso.run({ key });
       return enviarJson(res, 200, { ok: true, username: conta.username,
-        session: criarSessao(key, conta.username),
+        session: criarSessao(key, conta.username), expiraEm: Date.now() + SESSAO_MS,
         sincronizacao: { ligado: !!ligacao, aviso: avisoSync } });
     }
 
@@ -1302,6 +1455,9 @@ function presencaPublica(j) {
   if (j.anim) p.anim = j.anim;
   if (j.vx !== null) p.vx = j.vx;
   if (j.vy !== null) p.vy = j.vy;
+  // carimbo do emissor: base do buffer de interpolação do cliente
+  // (movimento suave sem depender do jitter de chegada)
+  if (j.em) p.em = j.em;
   // tropa chamada no lobby: até 8 servos visíveis pros outros (Caio,
   // 2026-12-20). Lista vazia VAI junto: é ela que apaga os fantasmas
   // quando o dono dispensa — omitir deixava a tropa fantasma na tela.
@@ -1783,7 +1939,27 @@ function tratarVoz(j, msg) {
 function tratarRelay(j, msg) {
   if (j.dueloId) return tratarRelayDuelo(j, msg);
   const inst = instanciaDoJogador(j);
-  if (!inst) return erro(j, 'sem_instancia', 'Isso só funciona dentro da masmorra/biblioteca, recruta.');
+  if (!inst) {
+    /* Lobby: magia/golpe lançado lá aparece pra quem tá no lobby
+     * (Caio, 2026-12-20) — só o VISUAL atravessa (acao visual/magia
+     * com cena lobby), sem dano nem colisão do outro lado. Qualquer
+     * outra coisa continua sendo só de masmorra/biblioteca. Entrega
+     * pra quem está no lobby de verdade (sem instância/duelo e com
+     * presença no lobby), carimbado como o resto do relay. */
+    const dados = (msg.dados && typeof msg.dados === 'object') ? msg.dados : {};
+    if (msg.type === 'acao' && (msg.acao === 'visual' || msg.acao === 'magia') &&
+        dados.cena === 'lobby') {
+      if (!dadosValidos(j, msg, RELAY_MAX_BYTES)) return;
+      const saida = { type: 'acao', de: j.token, nome: j.nome,
+        servidorEm: Date.now(),
+        acao: textoCurto(msg.acao, 'acao'), dados };
+      for (const outro of jogadores.values())
+        if (outro !== j && !outro.instanciaId && !outro.dueloId &&
+            outro.ambiente === 'lobby') enviar(outro, saida);
+      return;
+    }
+    return erro(j, 'sem_instancia', 'Isso só funciona dentro da masmorra/biblioteca, recruta.');
+  }
   /* Espectador (morto em time) só assiste: nada de snapshot/dano/ação/
    * evento/drop de quem já caiu. morte/respawn continuam valendo. */
   if (j.morto && msg.type !== 'morte' && msg.type !== 'respawn')
@@ -1871,6 +2047,8 @@ function aplicarPresenca(j, msg) {
   const vx = numeroFinito(msg.vx), vy = numeroFinito(msg.vy);
   if (vx !== null) j.vx = clamp(vx, -10000, 10000);
   if (vy !== null) j.vy = clamp(vy, -10000, 10000);
+  const em = numeroFinito(msg.em);
+  if (em !== null && em > 0) j.em = Math.round(em);
   if (msg.nivel !== undefined) {
     const n = numeroFinito(msg.nivel);
     if (n !== null) j.nivel = clamp(Math.floor(n), 1, 999);
@@ -1892,6 +2070,8 @@ function aplicarPresenca(j, msg) {
         if (x === null || y === null) return null;
         return { id: textoCurto(sv.id, ''), t: textoCurto(sv.t, 'recruta'),
           x: clamp(x, -100000, 100000), y: clamp(y, -100000, 100000),
+          vx: clamp(numeroFinito(sv.vx) ?? 0, -1000, 1000),
+          vy: clamp(numeroFinito(sv.vy) ?? 0, -1000, 1000),
           f: clamp(numeroFinito(sv.f) ?? 0, -10, 10),
           w: clamp(numeroFinito(sv.w) ?? 0, 0, 1000),
           b: sv.b ? 1 : 0, r: clamp(numeroFinito(sv.r) ?? 20, 4, 90),
@@ -2077,6 +2257,7 @@ if (require.main === module) {
       console.log(`[rede local] Nome fixo nesta rede: http://${nomeLocal()}:${PORT}/`);
     iniciarMdns();
     iniciarBroadcast();
+    iniciarAnuncioRede();
   });
   let encerrando = false;
   for (const sinal of ['SIGTERM', 'SIGINT']) {
@@ -2092,4 +2273,4 @@ if (require.main === module) {
     });
   }
 }
-module.exports = { server, wss, db, DB_FILE, LEGACY_JSON, jogadores, times, instancias, duelos, enderecosRedeLocal, ehIpPrivadoOuLocal, nomeLocal, vizinhosAtivos, mdnsResposta, mdnsLerNome };
+module.exports = { server, wss, db, DB_FILE, LEGACY_JSON, jogadores, times, instancias, duelos, enderecosRedeLocal, ehIpPrivadoOuLocal, nomeLocal, vizinhosAtivos, mdnsResposta, mdnsLerNome, presencasRedeAtivas, ehIpRedeCasa };

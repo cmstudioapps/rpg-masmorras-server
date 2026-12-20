@@ -238,6 +238,13 @@ ninguém vivo, o bastão não muda. Renascer no lobby = `respawn` +
 `sairInstancia` (depois o portal reentra na mesma ida, se ela ainda
 existir).
 
+**Exceção do lobby:** fora de instância/duelo, `acao` com
+`acao:"visual"` ou `acao:"magia"` e `dados.cena:"lobby"` é entregue
+(carimbada com `de`/`nome`/`servidorEm`, sem `instanciaId`) a quem
+está no lobby — é o visual de magia/golpe lançado no lobby, sem dano
+nem colisão do outro lado. Qualquer outro relay fora de instância
+continua recusado.
+
 Erros de relay: `sem_instancia` (fora de instância), `nao_host`
 (snapshot/drop/inimigoMorto de quem não é host), `morto` (relay de
 combate de quem já caiu), `tamanho` (payload acima do limite),

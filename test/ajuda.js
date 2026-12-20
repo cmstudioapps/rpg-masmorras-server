@@ -14,7 +14,7 @@ function assert(cond, msg) { if (!cond) throw new Error('FALHOU: ' + msg); conso
 function subirServidor(porta, envExtra = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rpg-online-'));
   const env = { ...process.env, PORT: String(porta),
-    DB_FILE: path.join(dir, 'rpg.db'), DATA_FILE: path.join(dir, 'contas.json'), ...envExtra };
+    DB_FILE: path.join(dir, 'rpg.db'), DATA_FILE: path.join(dir, 'contas.json'), ANUNCIAR_REDE: '0', ...envExtra };
   // se o teste passou DATA_FILE próprio, o DB deriva dele (igual produção/testes antigos)
   if (envExtra.DATA_FILE && !envExtra.DB_FILE) delete env.DB_FILE;
   let proc = null;

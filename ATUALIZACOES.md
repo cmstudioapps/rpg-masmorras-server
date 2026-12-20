@@ -7,6 +7,208 @@ mudança, não só o que foi feito.
 
 ---
 
+## 2026-12-20 (parte 13) — magia no lobby aparece pra quem tá lá
+
+Ordem do Caio, logo depois da correção da magia invisível (parte 11):
+a mesma correção no **lobby** — "mesmo q atirar magia no lobby n
+tenha utiliade", quem está lá tem que ver.
+
+O que a presença do lobby replicava: posição, animação (arma, golpe,
+rolamento, conjuração), vida % e a tropa chamada. O projétil/efeito
+não atravessava por dois motivos: o cliente só capturava/mandava o
+visual dentro de instância ou duelo, e o servidor recusava qualquer
+relay fora de instância (`sem_instancia`) — o lobby era o único lugar
+sem relay. A biblioteca já atravessava, porque ela é instância (por
+time: estranhos nem se veem lá dentro, então o visual é pros
+companheiros de time, como na masmorra).
+
+Agora o cliente captura e manda o visual também no lobby (magia do
+jogador, arco do golpe de arma, magia/tiro de servo chamado), e o
+servidor tem a exceção do lobby no relay: fora de instância/duelo,
+só `acao` `visual`/`magia` com `dados.cena:"lobby"` atravessa,
+carimbada e entregue só a quem está no lobby (sem instância/duelo,
+presença no lobby). Dano e qualquer outro relay fora da masmorra
+continuam recusados — visual não vira canal de dano. Do outro lado a
+cópia já nascia sem dano nem colisão (`dmg:0`, `onlVisual`): no lobby
+ela só desenha, igual à arena/masmorra. Registrado no `PROTOCOLO.md`.
+
+Teste novo `test/magia-lobby.js` na cadeia: magia e arco chegam
+carimbados pra quem tá no lobby, quem atirou não recebe a própria
+cópia, quem está na masmorra não recebe, dano e cena disfarçada são
+recusados. E2E dois jogadores no lobby: B vê fogo, gelo, escudo,
+dash, intimidação, meteoro e arco de arma do A, com o HP intacto;
+em time na biblioteca, B vê a Bola de Fogo do A. `npm test` inteiro
+verde. Cache-bust `online.js?v=20261220r`.
+
+---
+
+## 2026-12-20 (parte 12) — login lembrado: entrou uma vez, já está dentro
+
+Ordem do Caio: "faz a rota lembrar do login sempre se o usuario for
+pra mesma rede com os amigos". O passe de uso único já cobria a troca
+vinda do global, mas abrir direto o endereço local outro dia pedia
+senha de novo — e o motivo era pior: a sessão vivia **só na memória**
+do servidor, então qualquer restart (deploy, queda de luz na casa do
+amigo) deslogava todo mundo nos dois servidores.
+
+Agora a sessão mora no SQLite (tabela `sessoes`, só o **hash** do
+token, igual `sync_tokens`) e sobrevive a restart. Validade de
+**90 dias com janela deslizante**: usar renova, quem joga sempre
+nunca vê tela de login; quem some por 90 dias entra de novo. Teto de
+10 sessões por conta (aparelhos), as mais velhas caem. **Sair revoga
+de verdade**: apaga a linha no banco e o token do aparelho — reabrir
+depois pede login. Vale pro servidor local e pro global, que são o
+mesmo código.
+
+No cliente, voltar já logado avisa "Bem-vindo de volta — login
+lembrado neste servidor" e a validade salva no aparelho é renovada a
+cada entrada (`expiraEm` nas respostas de login/cadastro/passe e no
+`/api/eu`). A mensagem de sessão vencida não culpa mais o restart.
+Limite honesto: o token fica por origem no aparelho — se o endereço
+da casa mudar de número, o caminho continua sendo o convite do
+global (passe já logado), que grava a sessão nova naquele endereço.
+
+Teste novo `test/sessao-lembrada.js` na cadeia: restart não desloga,
+banco sem token puro, janela renova, token inventado 401, sair
+revoga e a revogação sobrevive ao restart. E2E Chromium mobile:
+criou conta no local, fechou, servidor reiniciou, reabriu direto já
+logado sem digitar senha; saiu e reabrir pediu login. `npm test`
+inteiro verde. Cache-bust `online.js?v=20261220q`.
+
+---
+
+## 2026-12-20 (parte 11) — personagem pulando com ping baixo + magia invisível pro outro
+
+Dois bugs do Caio na mesma leva: "mesmo o ping baixo os personagem
+pulam" (20–50 ms no servidor local) e "Bola de Fogo aparece pra quem
+atira, não aparece pro oponente".
+
+**Pulo: o ping era inocente.** A posição desenhada do outro jogador
+perseguia o último pacote com suavização exponencial e o dead
+reckoning nunca ligava: a idade do pacote era calculada com
+`performance.now()` contra um `vistoEm` gravado com `Date.now()` —
+relógios diferentes, idade sempre negativa, cortada pra 0. Alvo
+parado entre pacotes + salto a cada pacote. Simulação com remoto a
+242 px/s: deslocamento por frame variando ±23% em combate e ±85%
+no lobby (o certo é constante).
+
+Correção: buffer de interpolação por entidade (jogador remoto,
+fantasma de servo e inimigo do snapshot do host) com carimbo do
+EMISSOR (`em` na presença, nos servos e no snapshot). A tela desenha
+um instante fixo no passado — atraso proporcional ao intervalo
+entre pacotes (~90 ms em combate, ~230 ms no lobby) — interpolando
+entre as amostras que cercam esse instante; como o espaçamento é o
+do emissor e não o da chegada, jitter não vira velocidade errada.
+Pacote atrasado além do buffer extrapola pela velocidade relatada
+por no máximo 60 ms e para; correção de rota alcança com teto de
+velocidade, sem teleporte (teleporte de portal continua snap).
+Presença do lobby 200→100 ms, timer de relay 50→33 ms e tick de
+broadcast do servidor 50→16 ms (a quantização de 50 ms também
+embaralhava a chegada). O próprio personagem não passa pelo buffer:
+zero atraso no input. E2E dois jogadores, remoto a 242 px/s no
+lobby: velocidade desenhada média 246 px/s, CV 17% em janelas de
+200 ms no headless de CPU estrangulada (antes, na simulação do
+algoritmo velho no mesmo cenário, CV 85%).
+
+**Magia invisível: só o aviso atravessava.** A ação `magia` levava
+floater+anel na posição de quem conjurou; projétil, raio em cadeia,
+anel de gelo, rastro de dash, meteoro e o arco do golpe de arma
+nunca eram replicados — o dano chegava pelo relay, então o outro
+apanhava de magia que não via. Agora quem conjura/ataca captura o
+que nasceu na conjuração (diff de projéteis/efeitos/meteoros do
+jogador, dos servos conjurando e do tiro/arco de servo) e manda a
+cópia visual; quem recebe desenha sem colidir nem dar dano (dano
+continua pelo caminho de sempre, sem duplicar). Vale arena e
+masmorra em time, host e convidado; o snapshot do host parou de
+mandar projétil amigável pra Bola de Fogo não desenhar duas vezes
+no convidado. E2E duelo dois jogadores: B vê fogo, raio, gelo,
+escudo, dash, intimidação, meteoro e arco de arma do A.
+
+`npm test` inteiro verde. Cache-bust `online.js?v=20261220p`.
+
+---
+
+## 2026-12-20 (parte 10) — FECHAR A MESA não fazia nada (via pause)
+
+Bug do Caio: "clico em fechar mesa na mesa de guerra e nada
+acontece". Reproduzido em Chromium PC e mobile: pelo lobby a mesa
+fechava; aberta pelo pause (**Comando do exército**), o
+**FECHAR A MESA** clicava e nada acontecia, nos dois aparelhos.
+
+Causa, na cadeia clique → handler → fechar: o handler chamava
+`showPause()` pra voltar ao pause, mas a guarda de `showPause()` só
+aceitava estado `playing`/`paused`/`controls` — e na mesa o estado
+é `panel`. A guarda recusava em silêncio e o jogador ficava preso
+na mesa (só Esc/botão de pause tiravam). Correção na raiz:
+`showPause()` aceita voltar de `panel` (quem chama por tecla/botão
+já filtra o estado antes, então Esc em painel continua fechando
+pro jogo). E rede de segurança no próprio fechar da mesa: ligado
+primeiro, antes de retrato/ordem/equipamento, com try/catch — se
+voltar falhar por qualquer motivo, fecha pro jogo e avisa em toast,
+nunca mudo, nunca preso.
+
+De quebra, duas coisas que a reprodução mostrou: a mesa era o
+único painel sem **X** no cabeçalho (agora tem, mesmo
+`panelHead` dos irmãos) e no PC o FECHAR morava no fim da rolagem
+— medido a 1847px numa janela de 768px. A barra do botão virou
+fixa embaixo também no PC, como já era no mobile.
+
+Varredura dos irmãos com clique real, PC 1366×768 e mobile
+915×412: mochila, forja, mesa de magias e loja fecham no X;
+esquadrão cancela; pause continua; config de teclas volta ao
+pause (ela roda em estado `paused`, por isso nunca quebrou);
+mesa pelo lobby, pelo pause e pelo X novo — **28/28 fechar OK**,
+screenshots em `shots-fechar-paineis/`. `npm test` inteiro verde.
+Cache-bust `online.js?v=20261220o`.
+
+---
+
+## 2026-12-20 (parte 9) — jogador só de celular acha o servidor da casa sozinho
+
+O Caio mostrou no celular: `masmorras.local` continua
+`DNS_PROBE_FINISHED_NXDOMAIN` no Android — e perguntou o óbvio: "e se
+o jogador não tiver PC?". QR exige outra tela; nome `.local` o
+Android não resolve; a página https oficial não pode sondar a rede
+de casa (mixed content; a permissão nova de Local Network Access do
+Chrome ainda não é caminho confiável no Android), PWA/service worker
+não mudam isso e WebRTC só expõe candidatos `.local` ofuscados, sem
+endereço utilizável. DNS público apontando pra IP privado esbarra em
+proteção anti-rebinding de roteador e continua sendo sondagem
+bloqueada. Sobrou a ponte certa: **o servidor global**.
+
+**Como funciona, sem o jogador fazer nada.** Todo servidor com
+endereço de rede de casa se anuncia no global a cada 15 s (só
+endereço privado + nº de jogadores; nome genérico, nunca o nome da
+máquina). O global guarda a presença por 45 s junto do IP público de
+onde o anúncio chegou. Quem abre o jogo oficial **logado** e sai pelo
+**mesmo IP público** — mesma Wi-Fi — recebe o convite sozinho no
+lobby ("Achei um servidor nesta Wi-Fi, recruta…") e o botão
+**ENTRAR NO SERVIDOR DESTA REDE** no modal. Um toque: transição,
+troca de página já logado, progresso junto, ping de rede local.
+Ninguém digita IP, ninguém aponta câmera, ninguém precisa de PC —
+só o servidor rodando em algum aparelho da casa.
+
+**Privacidade e segurança.** Endereço da casa só aparece pra conta
+logada saindo pelo mesmo IP público, expira em 45 s sem anúncio e
+só endereço privado de rede de casa pode ser anunciado. Cada anúncio
+tem segredo próprio: ninguém sequestra nem apaga o dos outros.
+Ressalva honesta: rede com IP público compartilhado (CGNAT de
+operadora, escola, shopping) pode mostrar o servidor pra um estranho
+da mesma saída — ele só entra se estiver de fato na mesma rede
+local. Quem hospeda desliga com `ANUNCIAR_REDE=0`. QR e convite por
+mensagem (botão virou **MANDAR CONVITE PRO AMIGO**, link pronto pra
+WhatsApp) continuam como caminho reserva.
+
+Provado: teste novo `test/rede-global.js` (mesma rede acha, outra
+rede não vê, deslogado não vê, endereço público recusado, sequestro
+403, expiração) e E2E Chromium mobile Android 915×412 — convite
+automático no lobby, modal sem `.local` no caminho, um toque navega
+pro servidor da casa com o passe de login. A entrada de verdade pelo
+endereço da casa só a rede real do Caio confirma.
+Cache-bust `online.js?v=20261220n`.
+
+---
+
 ## 2026-12-20 (parte 8) — troca de servidor avisa antes de mudar de página
 
 Ordem do Caio logo depois da parte 7: "avisa ao usuario q vai mudar

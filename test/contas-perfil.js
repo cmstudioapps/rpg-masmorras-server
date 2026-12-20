@@ -85,12 +85,15 @@ const srv = subirServidor(PORTA);
   assert((await pedir(PORTA, 'GET', '/api/eu', { session: sessaoLogin })).status === 401,
     'sessão do logout não vale mais');
 
-  // restart: conta e progresso sobrevivem (sessão em memória pede login de novo)
+  // restart: conta, progresso E sessão sobrevivem (login lembrado,
+  // Caio 2026-12-20 — sessão mora no banco, não na memória)
   const parada = await srv.parar('SIGTERM');
   assert(parada.code === 0, 'SIGTERM encerra limpo (código 0)');
   await srv.iniciar();
-  assert((await pedir(PORTA, 'GET', '/api/eu', { session: sessaoCaio })).status === 401,
-    'após restart a sessão antiga expirou (login de novo)');
+  assert((await pedir(PORTA, 'GET', '/api/eu', { session: sessaoCaio })).status === 200,
+    'após restart a sessão continua valendo (login lembrado)');
+  assert((await pedir(PORTA, 'GET', '/api/eu', { session: sessaoLogin })).status === 401,
+    'sessão encerrada no logout continua revogada após restart');
   r = await pedir(PORTA, 'POST', '/api/login', { corpo: { username: 'Caio', password: 'senha-do-caio' } });
   assert(r.status === 200, 'login continua funcionando após restart');
   r = await pedir(PORTA, 'GET', '/api/perfil', { session: r.dados.session });
