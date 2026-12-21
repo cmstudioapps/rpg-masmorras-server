@@ -14,8 +14,8 @@ assert(html.includes('puzzle:"placas"') && html.includes('puzzle:"alavanca"') &&
        html.includes('puzzle:"desarmar"'));
 assert(html.includes('{ name:"Pátio do Cavaleiro", foes:["cavaleiro"] }'));
 assert(/dungeon:"cavaleiro",x:1290/.test(html), "portal no lobby");
-assert(html.includes('online.js?v=20261221a'), "cache-bust 20261221a");
-assert(!html.includes('online.js?v=20261220ae'), "cache-bust subiu do ae");
+assert(html.includes('online.js?v=20261221b'), "cache-bust 20261221b");
+assert(!html.includes('online.js?v=20261220ae'), "cache-bust subiu do 20261221a");
 
 /* escala pela ficha: 46 pancadas boas, derruba em ~6,5 */
 const escala = (somaDano, maiorVida) => ({
