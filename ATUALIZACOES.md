@@ -7,6 +7,72 @@ mudança, não só o que foi feito.
 
 ---
 
+## 2026-12-20 (parte 25) — Rei Demônio sem teto de nível + conserto no aviso do convidado
+
+### Avaliar: aviso do convidado ficou mudo depois do redesenho (parte 24)
+
+Achado ao investigar "pra mim aparecia +0 dano" (Caio): o convidado (quem
+não simula o chefe, só recebe o snapshot do host) tinha um código
+PRÓPRIO de anúncio do Avaliar que eu esqueci de atualizar na parte 24 —
+ainda checava `e.avaliacao.fase === "avaliando"` / `"bonus"`, fases que
+não existem mais (hoje só existe `"aura"`). Resultado: a condição nunca
+batia, e o convidado simplesmente **não via nenhum aviso** quando o
+chefe avaliava alguém — nem errado, nem certo, mudo. Corrigido pra usar
+os campos novos (`ganhoHp/ganhoDmg/ganhoVel`) e a fase única.
+
+Não encontrei um jeito de "+0 de dano" aparecer pra quem está
+simulando o chefe (host) com arma de verdade equipada — testei as 60
+combinações de arma×nível do jogo inteiro e nenhuma zera. Segue aberto
+caso reapareça; próximo passo seria logar o objeto candidato completo
+no momento do gatilho.
+
+### Rei Demônio: nível sem teto, evolução mais rápida pra time forte
+
+Pedido do Caio: "foca em remover limite de level do rei demonio, e o
+progresso é mais rápido se o jogador tem nível mais alto q o boss."
+
+Removido o teto de 30 (`REI_DEMONIO_NIVEL_MAX`) do servidor e do
+cliente — ele sobe pra sempre, na mesma curva linear de sempre (vida
++0,35%/nível, dano +0,2%/nível: "difícil <100, não tão fácil >100,
+muito fácil no 150" continua valendo, só que agora sem fingir que ele
+para de evoluir aos 30). Novo: `reiAvancoPorEntrada(nivelJogador,
+nivelReiAtual)` — cada 5 níveis que quem está entrando já tem ACIMA do
+nível atual do Rei somam +1 passinho extra naquela entrada (em vez do
++1 de sempre), com teto de +5 por entrada pra nunca virar um salto
+súbito mesmo com alguém violentamente overlevelado entrando sozinho.
+Mantido: "cada pessoa que entra conta", nível persiste no banco,
+`/api/rei-demonio` público (só perdeu o campo `nivelMax`, que não
+existe mais).
+
+A conversão de Rei evoluído em servo (que já tinha teto próprio —
+"sem virar segundo jogador") mantém um limite de nível 100 PRÓPRIO
+dela, independente do nível real (agora ilimitado) do chefe — ganho
+máximo +49,5%, como já era a intenção original, só que agora
+desacoplado do teto do chefe em si.
+
+Verificado: `reiDemonioEscala`/`createServant` testados ao vivo em
+nível 500 sem travar (vida 2,75x, dano ~2x, servo com stats sãos).
+`test/evolucao-rei.js` reescrito: confirma passar de 35→36 (antigo
+teto não trava mais), +2 passinhos pra 7 níveis acima do Rei, e trava
+em +5 mesmo com 999 níveis de diferença. `test/rei-demonio.js`
+atualizado (as checagens de equilíbrio "sem one-shot" continuam, só
+usando nível 30 como marco de referência, não mais como teto).
+
+**Produção reiniciada** (backup de `data/` antes): processo antigo
+preso no teto 30 só trocado quando o Node reinicia (editar `server.js`
+no disco não muda processo já rodando). Túnel preservado — só o
+`node server.js` foi encerrado e religado, o `cm-tunnel` nem percebeu
+(reconectou sozinho assim que a porta voltou). Os 2 jogadores online
+na hora reconectaram sozinhos em segundos (backoff do cliente). Logo
+depois do restart, alguém overlevelado entrou e o nível saltou de
+30 pra 35 — confirmação ao vivo do teto de +5 por entrada funcionando.
+
+20 dos 22 arquivos de teste verdes (os 2 de broadcast UDP —
+`descoberta-rede`/`rede-global` — continuam falhando neste ambiente de
+sandbox por limitação de rede, pré-existente, não relacionado).
+
+---
+
 ## 2026-12-20 (parte 24) — call de voz: dois bugs reais; Avaliar vira ganho permanente
 
 ### Call de voz: "ainda não estamos nos ouvindo"

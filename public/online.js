@@ -4669,9 +4669,7 @@ function onlNovoInimigoRemoto(s){
     avaliacao:s.avaliacao || null, dmgBase:s.dmg || base.dmg,
     avaliacaoUsos:s.avaliacaoUsos || 0,
     avaliacaoLiberados:s.avaliacaoLiberados || 1,
-    pressaoNivel:s.pressaoNivel || 0,
-    escudoAvaliar:s.avaliacao ? (s.avaliacao.escudo || 0) : 0,
-    escudoAvaliarMax:s.avaliacao ? (s.avaliacao.escudoMax || 0) : 0
+    pressaoNivel:s.pressaoNivel || 0
   };
 }
 function onlAplicarSnapshot(msg){
@@ -4747,25 +4745,27 @@ function onlAplicarSnapshot(msg){
         (e.avaliacaoLiberados === 2
           ? " — e dessa vez ele escolhe o jogador mais forte do time."
           : ".") + " Um Avaliar por vez, sem empilhar bônus.", "#ff8a7a");
-    e.escudoAvaliar = e.avaliacao ? (e.avaliacao.escudo || 0) : 0;
-    e.escudoAvaliarMax = e.avaliacao ? (e.avaliacao.escudoMax || 0) : 0;
+    /* Avaliar hoje tem uma fase só ("aura") — o ganho já foi aplicado
+     * de verdade no host no instante do gatilho; aqui é só anunciar
+     * pro convidado o que mudou (antes: "avaliando"/"bonus" de uma
+     * mecânica que não existe mais — ficou morto depois do redesenho
+     * e o convidado parava de ver qualquer aviso do Avaliar) */
     if (e.type === "demonio" && faseAntes !== (e.avaliacao && e.avaliacao.fase)){
-      if (e.avaliacao && e.avaliacao.fase === "avaliando")
-        onlToast("Avaliar " + (e.avaliacao.uso || 1) + "/3: o Rei " +
-          "Demônio avalia " + e.avaliacao.alvoNome +
+      if (e.avaliacao && e.avaliacao.fase === "aura")
+        onlToast((e.avaliacao.criterio === "golpe"
+            ? "Logo no primeiro golpe o Rei Demônio sentiu que "
+            : "Avaliar " + (e.avaliacao.uso || 1) + "/3: o Rei Demônio avalia ") +
+          e.avaliacao.alvoNome +
           (e.avaliacao.criterio === "forte"
             ? " (o mais forte do time, Nv " + (e.avaliacao.alvoNivel || 1) + ")"
+            : e.avaliacao.criterio === "golpe" ? " é forte e já avaliou"
             : " (quem mais bateu nele)") +
-          " por 30s, recruta: 15% do golpe médio e da vida máxima " +
-          "dele viram dano e escudo do Rei por 30s.", "#ffb03a");
-      else if (e.avaliacao && e.avaliacao.fase === "bonus")
-        onlToast("Avaliação fechada: o Rei ganhou +" +
-          e.avaliacao.bonus + " de dano e escudo de " +
-          (e.avaliacao.escudoMax || 0) + " por 30s, aura acesa. " +
-          "O dano e a vida do avaliado não mudaram.", "#ffb03a");
-      else if (faseAntes === "bonus")
-        onlToast("A aura apagou, recruta: o bônus do Rei expirou, " +
-          "o escudo restante sumiu e ele voltou ao dano normal.",
+          ": +" + (e.avaliacao.ganhoHp || 0) + " de vida, +" +
+          (e.avaliacao.ganhoDmg || 0) + " de dano e +" +
+          (e.avaliacao.ganhoVel || 0) + " de velocidade — PRA SEMPRE " +
+          "nesta luta. A aura de 60s é só aviso.", "#ffb03a");
+      else if (faseAntes === "aura" && !e.avaliacao)
+        onlToast("A aura do Rei apagou, recruta — o ganho dele fica.",
           "#e8f4ff");
     }
     if (estavaVivo && e.dead) onlCelebrarMorteRemota(idx, e);

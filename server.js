@@ -142,34 +142,45 @@ const stmt = {
 };
 
 /* Rei Demônio evolui sozinho (Caio, 2026-12-20): cada ida NOVA na
- * masmorra dele sobe o nível dele em 1, guardado na tabela meta deste
+ * masmorra dele sobe o nível dele, guardado na tabela meta deste
  * servidor (sobrevive a restart/deploy, não mexe em conta nenhuma).
- * Teto 30: vida/dano somam aos poucos no cliente e a curva dele
- * (difícil <100, não tão fácil >100, muito fácil no 150) continua
- * valendo — nunca vira impossível. CADA pessoa que entra conta um
- * passinho (Caio: time de 4 entrando junto sobe 4). Servidor local
- * instalado tem a contagem dele; o global é o principal. */
-const REI_DEMONIO_NIVEL_MAX = 30;
+ * Sem teto (Caio, 2026-12-20: "foca em remover limite de level do rei
+ * demonio") — a curva de vida/dano é linear e devagar (reiDemonioEscala
+ * no cliente), então crescer sem fim nunca vira impossível, só mais
+ * encorpado com o tempo.
+ *
+ * CADA pessoa que entra conta passinho(s) (Caio: time de 4 entrando
+ * junto sobe 4 — ou mais, ver abaixo). Passo normal é 1. Mas "o
+ * progresso é mais rápido se o jogador tem nível mais alto que o
+ * boss" (Caio): pra cada 5 níveis que o jogador está ACIMA do Rei no
+ * momento da entrada, mais 1 passinho naquela entrada — até um teto de
+ * 5 passinhos por entrada, pra nunca virar um salto súbito mesmo com
+ * alguém muito overlevelado entrando (continua "devagar, sem saltos",
+ * só que o devagar anda mais rápido quando o time já está forte
+ * demais pro nível atual dele). */
+function reiAvancoPorEntrada(nivelJogador, nivelReiAtual) {
+  const acima = Math.max(0, Math.round(nivelJogador || 1) - nivelReiAtual);
+  return clamp(1 + Math.floor(acima / 5), 1, 5);
+}
 function reiDemonioEstado() {
   let dados = null;
   try {
     const linha = stmt.lerMeta.get('rei_demonio');
     dados = linha ? JSON.parse(linha.valor) : null;
   } catch { dados = null; }
-  const nivel = Math.max(1, Math.min(REI_DEMONIO_NIVEL_MAX,
-    Math.round(Number(dados && dados.nivel) || 1)));
+  const nivel = Math.max(1, Math.round(Number(dados && dados.nivel) || 1));
   const entradas = Math.max(0, Math.round(Number(dados && dados.entradas) || 0));
-  return { nivel, entradas, nivelMax: REI_DEMONIO_NIVEL_MAX };
+  return { nivel, entradas };
 }
-function evoluirReiDemonio() {
+function evoluirReiDemonio(nivelJogador) {
   const antes = reiDemonioEstado();
+  const avanco = reiAvancoPorEntrada(nivelJogador, antes.nivel);
   const depois = {
-    nivel: Math.min(REI_DEMONIO_NIVEL_MAX, antes.nivel + 1),
+    nivel: antes.nivel + avanco,
     entradas: antes.entradas + 1,
   };
   stmt.gravarMeta.run({ chave: 'rei_demonio', valor: JSON.stringify(depois) });
-  return { ...depois, nivelMax: REI_DEMONIO_NIVEL_MAX,
-           subiu: depois.nivel > antes.nivel };
+  return { ...depois, subiu: depois.nivel > antes.nivel };
 }
 
 /* Migração automática do contas.json: só na primeira subida (banco vazio),
@@ -1810,8 +1821,9 @@ function expirarConvitesDuelo() {
 function entrarNaInstancia(j, inst, puxadoPor) {
   cancelarConvitesDueloDe(j, `${j.nome} entrou no portal e o chamado de duelo caiu.`);
   if (inst.destino === 'demonio') {
-    // cada pessoa que entra no salão dele conta um passinho de evolução
-    const rei = evoluirReiDemonio();
+    // cada pessoa que entra no salão dele conta passinho(s) de evolução
+    // (mais rápido se ela já for mais forte que o nível atual do Rei)
+    const rei = evoluirReiDemonio(j.nivel);
     inst.reiNivel = rei.nivel;
     inst.reiSubiu = rei.subiu;
   }
@@ -2448,4 +2460,4 @@ if (require.main === module) {
     });
   }
 }
-module.exports = { server, wss, db, DB_FILE, LEGACY_JSON, jogadores, times, instancias, duelos, salasRede, salasRedeAtivas, enderecosRedeLocal, ehIpPrivadoOuLocal, nomeLocal, vizinhosAtivos, mdnsResposta, mdnsLerNome, presencasRedeAtivas, ehIpRedeCasa, reiDemonioEstado, evoluirReiDemonio, REI_DEMONIO_NIVEL_MAX };
+module.exports = { server, wss, db, DB_FILE, LEGACY_JSON, jogadores, times, instancias, duelos, salasRede, salasRedeAtivas, enderecosRedeLocal, ehIpPrivadoOuLocal, nomeLocal, vizinhosAtivos, mdnsResposta, mdnsLerNome, presencasRedeAtivas, ehIpRedeCasa, reiDemonioEstado, evoluirReiDemonio, reiAvancoPorEntrada };

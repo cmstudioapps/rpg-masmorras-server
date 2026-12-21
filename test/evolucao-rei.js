@@ -2,7 +2,13 @@
 /* Evolução do Rei Demônio (Caio, 2026-12-20): ele sobe de nível sozinho
  * a cada pessoa que entra no salão dele — time entrando junto conta um
  * passinho por pessoa. Nível persistente no banco (sobrevive a restart,
- * sem tocar nas contas), teto 30, e /api/rei-demonio mostra o nível. */
+ * sem tocar nas contas), /api/rei-demonio mostra o nível.
+ *
+ * Redesenho do mesmo dia: SEM TETO ("remover limite de level do rei
+ * demonio") e avanço mais rápido quando quem entra já é mais forte que
+ * o nível atual dele — regra: cada 5 níveis do jogador ACIMA do Rei
+ * valem +1 passinho extra naquela entrada, até +5 por entrada (nunca
+ * um salto súbito, mesmo super overlevelado). */
 const path = require('path');
 const { assert, sleep, subirServidor, pedir, cadastrar, Cliente } = require('./ajuda');
 
@@ -23,8 +29,8 @@ async function nivelRei() {
   await ana.conectar(); await bia.conectar(); await enzo.conectar();
 
   let rei = await nivelRei();
-  assert(rei.nivel === 1 && rei.entradas === 0 && rei.nivelMax === 30,
-    'Rei começa nível 1, teto 30');
+  assert(rei.nivel === 1 && rei.entradas === 0 && rei.nivelMax === undefined,
+    'Rei começa nível 1, sem teto (nivelMax não existe mais)');
 
   /* primeira entrada solo: sobe um passinho e a ida já luta contra ele */
   ana.enviar({ type: 'portal', destino: 'demonio' });
@@ -83,24 +89,53 @@ async function nivelRei() {
     { corpo: { username: 'AnaRei', password: 'senha-anarei' } });
   assert(login.status === 200 && login.dados.session, 'contas intactas depois da evolução');
 
-  /* teto: nível 30 não passa, entradas continuam contando */
+  /* sem teto: planta o Rei acima do que era o antigo teto (30) e
+   * confere que uma entrada normal (jogador fraco) ainda sobe 1 */
   await srv.parar();
   const Database = require('better-sqlite3');
   const db = new Database(path.join(srv.dir, 'rpg.db'));
-  db.prepare('INSERT INTO meta (chave, valor) VALUES (?, ?) ' +
-             'ON CONFLICT(chave) DO UPDATE SET valor = excluded.valor')
-    .run('rei_demonio', JSON.stringify({ nivel: 30, entradas: 29 }));
-  db.close();
+  const plantarRei = (nivel, entradas) => {
+    db.prepare('INSERT INTO meta (chave, valor) VALUES (?, ?) ' +
+               'ON CONFLICT(chave) DO UPDATE SET valor = excluded.valor')
+      .run('rei_demonio', JSON.stringify({ nivel, entradas }));
+  };
+  plantarRei(35, 34);
   await srv.iniciar();
   const duda = new Cliente(PORTA, 'DudaRei', await cadastrar(PORTA, 'DudaRei'));
-  await duda.conectar();
+  await duda.conectar({ x: 300, y: 700, ambiente: 'lobby', nivel: 1 });
   duda.enviar({ type: 'portal', destino: 'demonio' });
   inst = await duda.esperar('entrouInstancia', m => m.destino === 'demonio');
-  assert(inst.reiNivel === 30 && inst.reiSubiu === false,
-    'no teto 30 ele não sobe mais (nunca impossível)');
-  rei = await nivelRei();
-  assert(rei.nivel === 30 && rei.entradas === 30, 'entradas seguem contando no teto');
+  assert(inst.reiNivel === 36 && inst.reiSubiu === true,
+    'passou do antigo teto de 30 sem travar: 35 -> 36');
   duda.fechar();
+  await srv.parar();
+
+  /* avanço mais rápido: jogador 7 níveis acima do Rei (nivel 10) soma
+   * +2 passinhos (1 base + floor(7/5)=1 extra), não só +1 */
+  plantarRei(10, 5);
+  await srv.iniciar();
+  const gui = new Cliente(PORTA, 'GuiRei', await cadastrar(PORTA, 'GuiRei'));
+  await gui.conectar({ x: 300, y: 700, ambiente: 'lobby', nivel: 17 });
+  gui.enviar({ type: 'portal', destino: 'demonio' });
+  inst = await gui.esperar('entrouInstancia', m => m.destino === 'demonio');
+  assert(inst.reiNivel === 12,
+    `jogador 7 níveis acima soma +2 (veio nível ${inst.reiNivel}, esperado 12)`);
+  gui.fechar();
+  await srv.parar();
+
+  /* nunca um salto súbito: jogador MUITO overlevelado (999 acima) tem
+   * o avanço travado em +5 por entrada, não +200 */
+  plantarRei(1, 0);
+  await srv.iniciar();
+  const theo = new Cliente(PORTA, 'TheoRei', await cadastrar(PORTA, 'TheoRei'));
+  await theo.conectar({ x: 300, y: 700, ambiente: 'lobby', nivel: 1000 });
+  theo.enviar({ type: 'portal', destino: 'demonio' });
+  inst = await theo.esperar('entrouInstancia', m => m.destino === 'demonio');
+  assert(inst.reiNivel === 6,
+    `avanço trava em +5 mesmo super overlevelado (veio ${inst.reiNivel}, esperado 6)`);
+  rei = await nivelRei();
+  assert(rei.nivel === 6 && rei.entradas === 1, 'entradas continuam contando certo');
+  theo.fechar();
 
   await srv.parar();
   srv.limpar();

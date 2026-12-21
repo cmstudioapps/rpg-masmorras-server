@@ -110,24 +110,30 @@ assert(btn[0].includes('areaSegura() && armySize() > 0') &&
 assert(btn[0].includes('"GUARDAR"') && btn[0].includes('"CHAMAR"'),
   'rótulos GUARDAR/CHAMAR no botão');
 
-/* evolução: incremento pequeno por pessoa que entra, teto 30,
- * curva continua valendo mesmo no teto */
+/* evolução: incremento pequeno por pessoa que entra, SEM teto (Caio,
+ * 2026-12-20: "remover limite de level do rei demonio"), e mais rápido
+ * quando o jogador que entra já é mais forte que o nível atual dele */
 function escalaRei(nivel) {
-  const passos = Math.max(0, Math.min(30, nivel) - 1);
+  const passos = Math.max(0, nivel - 1);
   return { vida: 1 + passos * 0.0035, dano: 1 + passos * 0.002 };
 }
 assert(html.includes('hp:1 + extra * 0.0035'), 'escala de vida pequena no cliente');
-assert(html.includes('REI_DEMONIO_NIVEL_MAX = 30'), 'teto 30 no cliente');
-assert(server.includes('REI_DEMONIO_NIVEL_MAX = 30'), 'teto 30 no servidor');
+assert(!html.includes('REI_DEMONIO_NIVEL_MAX'), 'sem teto no cliente');
+assert(!server.includes('REI_DEMONIO_NIVEL_MAX'), 'sem teto no servidor');
 assert(server.includes("inst.destino === 'demonio'") &&
-       server.includes('evoluirReiDemonio()'),
-  'servidor evolui o Rei por pessoa que entra');
+       server.includes('evoluirReiDemonio(j.nivel)'),
+  'servidor evolui o Rei por pessoa que entra, considerando o nível dela');
+assert(server.includes('function reiAvancoPorEntrada'),
+  'avanço por entrada é função própria (não sempre +1)');
 assert(server.includes("'/api/rei-demonio'"), 'endpoint público do nível do Rei');
-const teto = escalaRei(30);
-console.log(`Rei no teto: vida ${Math.round(HP * teto.vida)} dano ${Math.round(DMG * teto.dano)}`);
-assert(Math.round(HP * teto.vida) < HP * 1.11, 'vida no teto sobe ~10%, sem salto');
-assert(Math.round(DMG * teto.dano) <= 98, 'dano no teto continua sem one-shot');
-assert(105 * teto.dano < sim(50, false).maxHp * 0.36, 'maior golpe no teto não vira one-shot');
+const nivelAlto = escalaRei(300);
+console.log(`Rei no nível 300 (sem teto): vida ${Math.round(HP * nivelAlto.vida)} dano ${Math.round(DMG * nivelAlto.dano)}`);
+/* sem teto, mas a curva continua a mesma — sanidade de equilíbrio num
+ * marco realista (nível 30, o antigo teto) continua valendo */
+const nivel30 = escalaRei(30);
+assert(Math.round(HP * nivel30.vida) < HP * 1.11, 'vida no nível 30 sobe ~10%, sem salto');
+assert(Math.round(DMG * nivel30.dano) <= 98, 'dano no nível 30 continua sem one-shot');
+assert(105 * nivel30.dano < sim(50, false).maxHp * 0.36, 'maior golpe no nível 30 não vira one-shot');
 assert(html.includes('" · Rei Nv " + reiDemonioNivel'), 'portal mostra o nível do Rei');
 assert(html.includes('d.bossName.toUpperCase()') && html.includes('" · NV " + (bossRef.reiNivel'), 'barra do chefe mostra o nível');
 assert(html.includes('{{reiNivel}}'), 'livro da biblioteca mostra o nível atual');
