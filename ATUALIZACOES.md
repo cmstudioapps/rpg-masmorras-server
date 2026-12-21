@@ -7,6 +7,21 @@ mudança, não só o que foi feito.
 
 ---
 
+## 2026-12-21 (parte 36) — Remove a "brecha" do Cavaleiro das Trevas
+
+Caio, olhando a página dele na biblioteca: "n gosteu dessa fraqueza
+de 8s". Toda vez que o Cavaleiro aprendia a bloquear algo (arma,
+distância, servos ou magia), ele abria uma janela de 8s tomando
++30% de dano do resto — pensada como recompensa por "ensinar" ele.
+Removida de vez, sem substituto: `cav.brechaT`, o bônus `dmg * 1.3`
+em `cavaleiroRegistrarGolpe`, a pausa extra de regeneração durante a
+brecha, o floater "BRECHA ABERTA", os toasts (host e convidado) que
+citavam a janela e o campo `brechaT` do snapshot (`online.js`) saíram
+todos. Aprender continua valendo — só não tem mais contrapartida de
+dano pro resto do time. Texto da biblioteca ("Ele aprende teu
+estilo") e teste (`test/cavaleiro.js`) atualizados pra confirmar a
+ausência.
+
 ## 2026-12-21 (parte 35) — Controle de videogame e TV, com detecção automática
 
 Pedido do Caio: "faz compatibilidade com controles de videogame e TV?

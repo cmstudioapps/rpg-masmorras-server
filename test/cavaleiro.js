@@ -14,8 +14,8 @@ assert(html.includes('puzzle:"placas"') && html.includes('puzzle:"alavanca"') &&
        html.includes('puzzle:"desarmar"'));
 assert(html.includes('{ name:"Pátio do Cavaleiro", foes:["cavaleiro"] }'));
 assert(/dungeon:"cavaleiro",x:1290/.test(html), "portal no lobby");
-assert(html.includes('online.js?v=20261221a'), "cache-bust 20261221a");
-assert(!html.includes('online.js?v=20261220ae'), "cache-bust subiu do ae");
+assert(html.includes('online.js?v=20261221b'), "cache-bust 20261221b");
+assert(!html.includes('online.js?v=20261220ae'), "cache-bust subiu do 20261221a");
 
 /* escala pela ficha: 46 pancadas boas, derruba em ~6,5 */
 const escala = (somaDano, maiorVida) => ({
@@ -32,9 +32,11 @@ assert(time.hp > escala(80, 400).hp, "time soma a ficha");
 assert(html.includes("somaDano * 46") && html.includes("maiorVida / 6.5"));
 assert(html.includes("NÃO desescala") || html.includes("não desescala"));
 
-/* aprendizado + brecha + memória persistente por conta */
+/* aprendizado + memória persistente por conta (sem brecha: removida —
+ * Caio achou a janela de +30% de dano uma fraqueza chata) */
 assert(html.includes("cavaleiroRegistrarGolpe"));
-assert(html.includes("cav.brechaT = 8") && html.includes("dmg * 1.3"));
+assert(!html.includes("brechaT") && !html.includes("BRECHA ABERTA"),
+       "brecha de aprendizado removida de vez");
 assert(html.includes("rpg-masmorras-cavaleiro-memoria-v1"));
 assert(online.includes('"rpg-masmorras-cavaleiro-memoria-v1"'),
        "memória sincroniza na conta");
