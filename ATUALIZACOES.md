@@ -7,6 +7,524 @@ mudança, não só o que foi feito.
 
 ---
 
+## 2026-12-21 (parte 32) — Bug real de perda de progresso (speyci) + gaiola multiplayer + bichinhos + grimório completo
+
+**Achado grave: conta inteira perdida num bug de sincronização.**
+Caio relatou que a conta `speyci` (a mais forte da base, nível 446,
+4,7M de ouro) "perdeu tudo" sozinha, bem na hora de um restart meu.
+Causa raiz em `resolverConflitoSync` (server.js): `const aviso = '...'`
+(o texto do recado) **sombreava** a função global `function aviso(jogador,
+mensagem)` no mesmo escopo — `aviso(jogador, aviso)` virava "aviso is
+not a function" (o erro que já vinha aparecendo nos logs há tempo).
+O crash era silenciado por um `.catch` em `agendarSync`, então nunca
+derrubava o servidor — mas acontecia **depois** da transação que já
+tinha sobrescrito o progresso local com o do servidor global (que
+estava bem mais fraco), e o jogador nunca via o aviso "teu progresso
+mudou nos dois lados" porque o crash matava a notificação. Corrigido:
+variável renomeada pra `textoAviso`, sem sombrear a função. **Dados
+recuperados**: toda sobrescrita de conflito arquiva o progresso velho
+em `legados` antes de trocar — o nível 446 da speyci (timestamp mais
+recente antes da queda) estava intacto lá. Restaurado na conta ao
+vivo (o estado pós-bug também foi arquivado antes, nada se perdeu dos
+dois lados); `data/rpg.db` só foi escrito nessa única operação,
+cirúrgica, com backup prévio do arquivo inteiro.
+
+**Bug real: gaiola da Prisão só aparecia pra quem tava preso.** O
+protocolo de presença (`anim` em `onlCodAnim`/`onlDecAnim`) nunca
+carregava `prisaoT` — só vida%, arma, golpe, movimento. Quem prendia
+alguém (time ou duelo) nunca via a gaiola na tela do adversário/aliado
+preso, só o próprio preso via nela mesmo. Adicionado `prisaoT` como
+último campo do `anim` (cliente antigo ignora) e `drawPrisao` entrou
+em `onlDesenharRemoto`, igual já tinha pra `drawDominado`.
+
+**Bichinhos de estimação:** slot novo e separado da skin —
+`player.pets`/`player.pet`, catálogo `PETS` com 4 opções (Gatinho,
+Coelho, Dragãozinho, Fantasminha), compra e equipa na Loja de Skins,
+puramente decorativo (sem bônus, sem combate). Código de 1 letra
+entra no `anim` da presença pra outros jogadores também verem o
+bichinho equipado. Mesmo molde de salvar/carregar que as skins, em
+campo próprio pra não forçar "sempre ter um" como skin força.
+
+**Grimório mais completo:** página nova "Como aprender cada magia"
+lista o custo exato de material de cada uma das 10 magias (o que a
+Mesa de Magias já cobra, só que agora documentado), fechando o pedido
+de "biblioteca realmente completa".
+
+**Skins de Natal:** Papai Noel da Masmorra e Duende do Natal, só
+aparecem pra comprar na loja em dezembro (`XMAS_SKINS` + `temaDeNatal()`
+em `openShop`) — quem já comprou veste o ano todo.
+
+Servidor de produção ficou no ar a sessão toda; único restart foi
+logo após a correção do `aviso` (necessária — `server.js` não tem
+hot-reload), já confirmado sem o erro reaparecendo no log.
+
+## 2026-12-21 (parte 31) — Magia aprendida vira bloqueio total + ilusão domina o time + Natal no lobby
+
+Três pedidos do Caio na sequência, todos só cliente.
+
+**Magia aprendida não funciona mais nele:** "Magia que ele aprende não
+deve funcionar mais nele, a menos que o jogador esteja a mais de 100
+do nível que ele esteve da última vez que enfrentou." Antes, magia
+aprendida (parte 30) ainda causava dano reduzido (22-70% a menos,
+escalando com o nível aprendido). Agora `cavaleiroRegistrarGolpe`
+zera o dano de qualquer magia já aprendida — "o jogador pode acertar
+e tudo, mas não tem mais efeito" — e isso é **permanente entre idas**
+via `cavaleiroMemoria.magias`. Única saída: `nivelUltimaVisita` grava
+o nível do jogador na última visita; se a visita seguinte chega com
+nível **100 a mais**, `cavaleiroPreparar` zera a memória de magias
+(`CAVALEIRO_ESQUECE_A_CADA_NIVEIS`) e avisa ("ele esqueceu tuas
+magias"). Arma/longe/servos continuam com o bloqueio gradual de
+sempre — o pedido era só sobre magia.
+
+**Ilusão vira domínio em time:** "o amigo clonado começa a atacar os
+próprios amigos... se não for time, só transforma, sem efeito a
+mais... se o time acertar ele não afeta o boss, mas se acertar o
+boss afeta o amigo clonado... tem que ser intuitivo, muito visual."
+`cavaleiroIniciarIlusao` agora distingue solo de time
+(`cavaleiroCandidatos().length > 1`):
+- **Solo**: só troca a aparência (`cav.ilusao.semEfeito = true`) — o
+  Cavaleiro se disfarça e continua lutando igual, zero efeito extra
+  (antes o vínculo ecoava nele mesmo mesmo sozinho; removido).
+- **Time**: o aliado sorteado fica **dominado** pela duração da
+  ilusão (`player.cavDominadoT`, mesmo gate de `prisaoT`: não anda,
+  não ataca, não conjura, mas pode ser acertado) e golpeia sozinho
+  quem chegar perto (`cavaleiroAtacarControlado`, host calcula por
+  proximidade usando `cavaleiroCandidatos()`, entrega dano pelo mesmo
+  canal um-pra-um que já existia pro vínculo — `__onlCavaleiroDominioGolpe`,
+  espelhando `__onlVinculoIlusao`). Bater no dominado não tem nenhum
+  acoplamento com o boss (comportamento default, nada de especial
+  escrito ali). Bater no Cavaleiro de verdade ecoa nele
+  (`cavaleiroEcoVinculo`, reaproveitado sem mudança de lógica). Acaba
+  a ilusão, acaba o domínio — volta ao normal e para de atacar.
+  Visual pensado pra não confundir ninguém: aura roxa pulsante +
+  partículas + contador "DOMINADO Ns" (`drawDominado`, propositalmente
+  diferente da jaula dourada da Prisão), toast na hora que começa e
+  quando acaba, tanto pra quem foi dominado (tela/flash + aviso
+  específico) quanto pro resto do time (quem é, quanto tempo).
+  Funciona com o dominado sendo o host OU um convidado remoto: o
+  estado viaja pela snapshot do boss já existente
+  (`cav.ilusao.controle`/`token`/`t` em `onlSerializarInimigo`), sem
+  protocolo novo além do golpe em si.
+
+**Tema de Natal no lobby:** árvore de Natal com 3 camadas, enfeites e
+estrela brilhando (`drawArvoreNatal`) + Papai Noel parado do lado
+(`drawPapaiNoel`), num canto vazio do lobby (`XMAS_TREE`/`XMAS_SANTA`,
+perto da Mesa de Magias, sem colidir com nada — decoração pura, sem
+`obs`). Neve leve caindo só na cena do lobby, reaproveitando
+`ambientParticles` (cor branca, cai devagar, não compete visualmente
+com o resto).
+
+Servidor de produção ficou no ar o tempo todo (`node server.js`
+PID 5900 não foi tocado); reinício agendado só depois de fechar
+estas três tarefas, por pedido direto do Caio.
+
+## 2026-12-21 (parte 30) — Cavaleiro aprende várias magias + teto de progressão do jogador
+
+Pedido do Caio: "o cavaleiro parece que só aprende uma magia só do
+usuário" em quem enfrenta ele várias vezes; e separado, colocar teto
+de nível (1200) e definir teto de dano/velocidade com base no jogador
+mais forte da base, sem rebaixar ele.
+
+**Cavaleiro — memória de uma magia só:** `cavaleiroMagiaFavorita()`
+olhava `cavaleiroMemoria.magias` (contagem por magia, acumulada entre
+idas) e devolvia só a **mais usada**, que o Cavaleiro já entrava
+sabendo (nível 2) na próxima visita — todo o resto do histórico era
+descartado. Virou `cavaleiroMagiasLembradas()`: devolve **toda** magia
+com uso suficiente (≥4), cada uma no nível que o uso acumulado já
+renderia em combate (`Math.floor(n/4)`, teto 4 — mesma conta de
+`cavaleiroRegistrarGolpe`). `cavaleiroPreparar` aplica o nível de
+cada uma em `e.cav.aprendido`; o aviso de "ele lembra de ti" lista
+todas (`cav.lembraMagias`), não só uma. Puramente cliente, não toca
+no banco.
+
+**Teto de progressão — por que agora:** inspecionei `data/rpg.db`
+(só leitura) pra achar o jogador mais forte real. É a conta `speyci`:
+nível 360, `dmgMult` 677,6, velocidade 2334,4, `critBonus` 2,8. O
+clamp de login já existente em `onlAplicarSnapshotConta` (desde a
+importação do projeto) tinha teto de `dmgMult` em **50** e velocidade
+em **900** — os DOIS abaixo do que `speyci` já tem salvo. Sem mexer
+em nada, o próximo login dela já ia rebaixar o progresso dela
+("cuidado para não afetar ele" era literalmente sobre isso).
+
+**O que foi feito:** `PLAYER_NIVEL_MAX = 1200` (pedido direto),
+`PLAYER_DMG_MULT_MAX = 800`, `PLAYER_SPEED_MAX = 2700`,
+`PLAYER_CRIT_BONUS_MAX = 3` — folga de ~15-20% acima do recorde real
+de `speyci`, teto novo mas ninguém com progresso legado é rebaixado.
+Constantes nascem em `index.html` (perto de `UPGRADES`) e
+`onlAplicarSnapshotConta` em `online.js` usa as mesmas (com fallback
+numérico se rodar sem o globals, o que hoje não acontece — ordem de
+`<script>` garante isso). `gainXP` para de subir nível e zera XP
+sobrando ao bater o teto; os upgrades que compõem `dmgMult` (Braço
+Forte), velocidade (Botas Leves) e `critBonus` (Olho de Águia) agora
+travam no respectivo teto em vez de multiplicar/somar pra sempre.
+Nada no `data/rpg.db` foi escrito — só leitura pra descobrir o
+recorde.
+
+## 2026-12-20 (parte 29) — Conta nova nasce nível 1 (fim da herança do aparelho)
+
+Bug reportado pelo Caio: "contas novas por algum motivo estão
+chegando já no nível maior que 100". Cache-bust
+`online.js?v=20261220ae`.
+
+**Causa, reproduzida em E2E antes da correção:** o servidor sempre
+criou conta limpa (progresso `null`); quem herdava era o cliente.
+Ao entrar, `onlPrepararProgresso` só limpava o progresso guardado
+no aparelho quando a marca do dono (`rpg-masmorras-dono-local-v1`)
+existia e era de outro jogador. Dois caminhos furavam isso:
+(1) o **logout apagava a marca do dono** mas deixava o progresso
+no aparelho — a conta nova seguinte encontrava save sem dono e
+caía no "vale o local"; (2) **save offline antigo** no aparelho
+nunca teve marca. Resultado medido: veterano nível 150 saiu da
+conta, conta nova no mesmo aparelho nasceu **nível 150 com o ouro
+dele**; save offline nível 130 fez a conta nova nascer **130**. E
+pior: o salvamento automático gravava a herança na conta nova,
+cimentando o nível alheio nela.
+
+**Correção, só cliente:** o login agora diz se o servidor
+**confirmou** o perfil. Sem perfil salvo no servidor e save local
+que não é desta conta (dono diferente OU ninguém assinou o save),
+o aparelho é limpo e a conta nasce do zero, nível 1. O logout
+**mantém a marca do dono**. Conta existente com perfil salvo não
+muda nada (perfil manda, aparelho é semeado dele); mesmo dono sem
+perfil salvo continua valendo o local dele; falha de rede ao
+buscar o perfil, sem dono conhecido, continua valendo o local —
+não apaga progresso de quem só caiu da rede.
+
+**Verificação:** E2E dois contextos (`e2e-conta-nova-nivel.js`):
+veterano 150 sai → conta nova nível 1 sem o ouro; conta nova salva
+e recarrega → continua 1; veterano volta → 150 e ouro intactos;
+save offline 130 sem dono → conta nova nível 1; aparelho limpo →
+nível 1. Garantias estáticas em `test/conta-nova.js` (entra no
+`npm test`). Contas que já nasceram herdando nível não são
+mexidas — progresso de ninguém é apagado retroativamente.
+
+## 2026-12-20 (parte 28) — Cavaleiro rola, aprende o Levantar e magia Prisão
+
+Três pedidos do Caio na mesma leva. Cache-bust
+`online.js?v=20261220ad`.
+
+### Rolagem invencível
+
+"Ele pode rolar tbm, e durante isso ninguém consegue acertar
+golpes." O Cavaleiro agora **rola pra longe/lado** de quem ameaça:
+**0,55s de rolagem a 640px/s, recarga de 7s**, corpo girando de
+verdade com poeira e rótulo "ROLANDO". Durante a rolagem ele é
+**invencível**: golpe de arma/magia/servo não entra (floater
+"rolou!"), gelo e intimidação de área não pegam, a jaula da Prisão
+não fecha, dano contínuo não ticka — e golpe nenhum alimenta
+aprendizado, vínculo ou pausa de regeneração. Não rola montado,
+comandando fantoche nem disfarçado de ilusão (não empilha truque).
+Snapshot leva estado `cavRolando` + `cav.rolando`; convidado nem
+manda intenção de dano enquanto ele rola, e a barra anuncia
+"ROLANDO — ninguém acerta golpe nele agora".
+
+### Levantar aprendido por jogador (fim do indomável)
+
+Correção do Caio: "ele não deve ser imune aquela magia lá, o
+jogador pode sim levantá-lo. Porém se ele aprender durante a luta
+q vc usa essa magia, a partir daí não funciona mais nele" — e "isso
+é por jogador, descobrir q jogador b usa não compromete jogador A
+mesmo em time".
+
+Critério claro e anunciado: **levantar um cadáver na frente dele
+durante a luta** (sala do Cavaleiro, ele vivo). Na hora ele aprende
+**aquele jogador** (floater + toast nomeando, status da barra lista
+quem ele já descobriu, snapshot `cav.levantarAprendido` avisa o
+time). A partir daí, o Levantar **daquele jogador** não funciona
+mais no Cavaleiro: o corpo dissolve em névoa ("Eu te vi levantar
+os teus."), sem custo. O companheiro que ele não viu levantando
+**continua podendo recrutar** — o cadáver dele carrega
+`levantarBloqueados` (tokens) e cada um confere o seu. Vale só
+nesta luta: visita nova, ele precisa ver de novo (a memória entre
+visitas ignora Levantar Servo de propósito).
+
+Recrutar ele cobra peso próprio, menor que o do Rei: **+40 de
+mana, +4 Fragmentos de Alma e 1.500 de ouro** além do custo do
+exército, preço inteiro no botão/prompt. Como servo, teto próprio
+igual ao Rei (2.000 de vida × escala da magia, dano 64 × escala,
+velocidade 152) e os tetos de sempre: **10 na masmorra, 5 no
+duelo**, morte permanente na masmorra. Convidado que levanta na
+luta manda `acao:"levantouServo"` e o host registra o aprendizado
+no token dele — sala desta rede, mesmo caminho.
+
+### Magia nova: Prisão (nível maior que 200)
+
+"Cria também magia nova pra jogador chamada 'prisão' que aprisiona
+o adversário por 20s, seja em masmorras ou em duelos em arena.
+Contra player e contra npc como qualquer outra magia. Mas tem q
+ter um visual bonito a prisão. E o requisito é nível maior q 200"
+(correção do Caio: 201+, não 100).
+
+- **Requisito 201+** pra aprender **e** equipar: abaixo disso o
+  cartão na Mesa aparece trancado explicando ("Trancada: nível
+  201+ (tu é N)"), botão desabilitado, pergaminho não ensina.
+  Aprende por **4 Fragmentos de Alma + 6 de Ferro**; custa **60 de
+  mana** no Nv 1, só mana e sem cooldown como as outras.
+- **Efeito**: jaula fecha no adversário mais perto (alcance
+  460 + 28/nível) por **20 segundos** — monstro comum e jogador
+  (duelo) ficam os 20 cheios. Preso **não anda, não ataca e não
+  conjura** (nem rola pra fora), mas **pode ser acertado
+  normalmente** e dano não quebra as correntes — decisão justa:
+  a magia compra tempo e posição, não invencibilidade do alvo.
+- **Chefe resiste**: preso só **4s no Nv 1, até 8s no Nv 5** —
+  20s cheios num boss quebraria qualquer luta. Ao abrir, todo
+  mundo ganha **imunidade** (chefe 20s, jogador/monstro 10s) pra
+  ninguém viver em corrente infinita só com mana. Regra anunciada
+  na descrição da Mesa, no resumo de efeito e no livro (Grimório
+  virou "das Dez Magias", página nova "Prisão, a magia de lenda";
+  livro do Cavaleiro trocou "Indomável" por rolagem + Levantar).
+- **Visual**: jaula dourada desenhada — barras com ponta de lança,
+  arco no topo, travessas, correntes cruzadas se mexendo, cadeado
+  no centro, círculo rúnico girando no chão e contador "PRESO Ns"
+  — em monstro, jogador e servo; ícone próprio na Mesa e
+  demonstração no palco (jaula fecha no boneco com contador).
+- **Replicação**: ação `magia` leva alvo (`alvoIdx`/`alvoServoId`/
+  `alvoDuelProxy`) e tempo; host aplica no inimigo de verdade,
+  oponente de duelo aplica em si ou no servo dele, snapshot leva
+  `prisaoT`/`prisaoImuneT` pro time inteiro ver jaula e contador.
+  Servo também conjura Prisão se equipada nele. Cavaleiro rolando
+  escapa da jaula ("Ele rolou pra fora da jaula!", sem cobrar mana
+  — o alvo é conferido antes do custo).
+
+Testes: `npm test` inteiro verde (garantias novas em
+`test/cavaleiro.js`). E2E dois jogadores + duelo
+(`~/workspace/.tmp-pw/e2e-rolagem-levantar-prisao.js`): rolagem
+invencível medida (golpe, gelo e jaula não entram; recarga 7s),
+convidada levantando cadáver na luta ensina o Cavaleiro só contra
+ela (host ainda recruta o corpo dele; ela dissolve sem custo),
+Prisão trancada no nível 200 e aberta no 201, NPC preso 20s sem
+andar mas apanhando, chefe preso só o tempo reduzido, duelo com
+jaula de 20s no oponente travando movimento/conjuração.
+
+---
+
+## 2026-12-20 (parte 27) — Cavaleiro: regeneração, vínculo e chefes controlados
+
+Pedido do Caio logo depois da parte 26: "Pode dar a esse boss poder
+de regeneração". Número escolhido pra ser visível sem virar parede:
+**0,35% da vida máxima por segundo**, com **pausa de 3s** após golpe
+forte (dano final ≥ **2,5% da vida máxima dele** de uma vez) e pausa
+enquanto a **brecha de aprendizado** estiver aberta (a pausa do golpe
+forte só conta depois que a brecha fecha). Cache-bust
+`online.js?v=20261220ac`.
+
+Por que não vira impossível: a vida dele é **46 pancadas boas** da
+ficha de quem entrou, então 0,35%/s equivale a **~0,16 pancada boa
+por segundo**. Quem acerta uma pancada boa a cada 2s ainda tem DPS
+sustentado mais de 3× a regeneração e mata em tempo finito (simulado
+em 4 fichas no `test/cavaleiro.js`); a regeneração pune recuar e
+esperar, não pune lutar. A escala pela ficha não muda.
+
+Visível dos dois lados: **número verde `+N` subindo** uma vez por
+segundo, **faixa verde na ponta da barra** do chefe enquanto regenera,
+status da barra sempre dizendo o estado ("REGENERANDO +X vida/s
+(0,35%/s) — golpe forte pausa 3s", "regeneração pausada Ns — mantém
+a pressão", "pausada pela brecha" ou "pronta"). O tick roda em
+qualquer estado da luta (congelado/atordoado/medo inclusos), nunca
+acima da vida máxima e nunca depois de morto. Livro "O Cavaleiro que
+Aprende" ganhou a página "Ele se regenera" (6 páginas), e o aviso de
+abertura da luta anuncia a regeneração e a pausa.
+
+Replicação: snapshot leva `regenPausaT`/`regenAtiva`/
+`regenPorSegundo`/`regenUltimo`/`regenPulso` dentro de `cav`; o
+convidado (e a sala desta rede, mesmo caminho) vê barra, status e o
+mesmo número verde por pulso, sem simular cura por conta própria.
+
+### Vínculo da ilusão: bater no disfarçado machuca o clonado
+
+Pedido extra do Caio na mesma leva: clonando um jogador do time, quem
+ataca o Cavaleiro disfarçado faz o amigo clonado perder vida também.
+Fração definida: **25% do dano final ecoa** no clonado, com **teto
+de 5% da vida máxima dele por golpe** e **piso de 1 de vida** — o
+vínculo machuca, avisa e nunca mata o amigo de forma injusta ou
+invisível. Solo, ecoa no próprio jogador. Vale pra qualquer autor do
+golpe (jogador ou servo) e também no golpe que derruba o Cavaleiro.
+
+Visível em toda parte: floater "vínculo −N em NOME" no disfarçado e
+"−N vínculo" no clonado, toast "o vínculo da ilusão machuca NOME"
+(com respiro de 4s pra não empilhar), status da barra anunciando
+"vínculo ecoa 25% em NOME (teto 5%/golpe, piso 1)", aviso já na
+entrada da ilusão e página da ilusão no livro atualizada. O eco é
+calculado no host sobre o dano final (depois do aprendizado); clonado
+convidado recebe `acao:"vinculoIlusao"` e aplica local com o piso —
+sala desta rede usa o mesmo caminho — e o snapshot leva
+`vinculoUltimo`/`vinculoPulso`/alvo pro time inteiro ver o eco.
+
+### Ele invoca e controla os outros chefes
+
+Pedido extra do Caio na mesma leva. Desenho pra não virar impossível
+junto com regeneração + ilusão + vínculo + cavalo:
+
+- **Fases telegrafadas, um por vez**: **Gladiador Dourado aos 72%**,
+  **Rei Dragão aos 48%**, **Rei Demônio aos 24%** de vida do
+  Cavaleiro. A Fúria da Noite ficou fora de propósito (o Caio citou
+  os três; um quarto fantoche com stalk invisível empilharia demais).
+  Telegrafe de **1,6s** com círculo no ponto de chegada, nome e alvo
+  anunciados; se ilusão ou cavalo estiverem ativos, a invocação
+  espera a janela limpar — nunca empilha tudo ao mesmo tempo.
+- **Fantoche escalado pela ficha, não o chefe cheio**: vida =
+  soma do dano de quem entrou × **10** (~10 pancadas boas, contra as
+  46 do Cavaleiro), dano = maior vida máxima ÷ **12** (derruba em
+  ~12 golpes), velocidade um pouco menor, habilidades de dano fixo
+  (sopro, voo, chuva, erupção, salto, lanças) escaladas na mesma
+  proporção. Sem Avaliar, sem Rajada, sem chamar minion, sem QTE,
+  sem agarrão, sem escudo do Gladiador.
+- **Ele comanda e paga por isso**: aponta o alvo (último que bateu
+  nele; senão o mais forte da ficha), fios visíveis ligando os dois
+  e rótulo "CONTROLADO PELO CAVALEIRO" com mini-barra. Enquanto
+  comanda, o Cavaleiro **anda a 55% da velocidade, ataca mais
+  devagar, não regenera, não usa ilusão nem chama o cavalo** — a
+  janela de bater nele ou derrubar o fantoche é real.
+- **Sem loot de chefe, sem recrutar**: morto, o fantoche dissolve
+  em névoa com loot pequeno escalado; Levantar Servo não recruta
+  (sem custo). Se ninguém derrubar, o **controle quebra em 50s** e
+  ele dissolve; próxima invocação só depois de **12s** de recarga.
+  A barra do chefe continua sendo a do Cavaleiro o tempo todo.
+
+Replicação: snapshot leva `invocandoTipo`/`controladoTipo`/
+`controladoT`/alvo no `cav` e `controlado`/`controladoNome` no
+inimigo; convidada e sala desta rede veem telegrafe, fios, rótulo e
+morte do fantoche sem splash de chefe (morte/drop vão `boss:false`).
+Livro ganhou a página "Ele comanda os outros chefes" (7 páginas).
+
+Testes: `npm test` inteiro verde (garantias novas em
+`test/cavaleiro.js`: constantes da regeneração, do vínculo e da
+invocação, número verde, faixa da barra, livro, snapshot, dano
+sustentado e teto do eco em 4 fichas, fantoche em 10 pancadas/12
+golpes em 4 fichas). E2E dois jogadores medindo regeneração (taxa,
+número verde no host e na convidada, pausa por golpe forte, pausa na
+brecha e retomada), o eco do vínculo (host bate no disfarçado
+clonando a convidada e a vida dela cai o eco medido, teto e piso
+provados; solo ecoa no próprio jogador) e a invocação (telegrafe,
+Gladiador controlado escalado, barra segue do Cavaleiro,
+regeneração pausada comandando, matar o fantoche sem cadáver/loot de
+chefe, convidada vendo tudo) — ver relatório da leva.
+Balanceamento fino segue sendo playtest do Caio: 0,35%/s, 25% e as
+10 pancadas do fantoche são constantes nomeadas.
+
+---
+
+## 2026-12-20 (parte 26) — Cavaleiro das Trevas: o boss que escala pela ficha e aprende
+
+Pedido do Caio: um boss **sempre difícil, nunca impossível**, em qualquer
+nível. A ideia aprovada: ele não escala pelo nível, escala pela **ficha de
+quem entrou** — e aprende o estilo de luta. Implementado pelo Muse a
+partir do HEAD `5b5bddb` (limite do Claude na noite de 20/12). Cache-bust
+do `online.js` subiu pra `20261220ab` (estava preso no `aa` desde a parte
+24, com jogador podendo ficar 4h com o arquivo velho).
+
+### Fortaleza do Cavaleiro: puzzle coop, zero monstro de sala
+
+Quinto portal no lobby (portais reespaçados pra caber seis: arena 170,
+dragão 450, noite 730, demônio 1010, cavaleiro 1290, biblioteca 1570),
+sem trava de nível, **nunca direto no boss**: três salas de armadilha +
+puzzle coop antes do pátio dele.
+
+- **Pátio das Duas Placas**: duas placas longe uma da outra precisam estar
+  pressionadas juntas por 1,2s (espinhos no meio). Solo possível: placa
+  segura **6s** depois de pisar, dá pra correr pra outra; servo em cima
+  também pesa.
+- **Corredor da Alavanca**: duas alavancas em pontas opostas, puxadas
+  dentro de uma janela de **10s** (solo corre, time combina).
+- **Sala das Lâminas**: três runas, ficar em cima 2,5s desarma cada uma,
+  espinhos ativos até desarmar tudo (solo uma a uma, time em paralelo).
+
+Porta só abre com o mecanismo resolvido; objetivo da sala mostra o puzzle
+em PT-BR direto, com contagem. Estado do puzzle vai no snapshot pro
+convidado, e convidado puxando alavanca manda `acao:"puzzle"` pro host
+aplicar (ver PROTOCOLO.md).
+
+### Escala pela ficha, não pelo nível
+
+Na hora que ele nasce, lê a ficha de quem tá na luta
+(`window.__onlJogadoresNaLuta`, a mesma fonte do Avaliar do Rei):
+**vida = soma do dano de todos × 46** (aguenta ~46 pancadas boas) e
+**dano = maior vida máxima ÷ 6,5** (derruba em ~6–7 golpes), mínimo 9.
+Nível 20 ou 150, a luta dura o mesmo tanto de pancadas — quem decide é
+execução. Em **time soma a ficha de todos**; se alguém cair no meio, ele
+**não desescala**. A barra dele mostra por quantos jogadores escalou.
+XP/ouro acompanham a soma do dano. Medido no E2E: solo (ficha dano 134,
+vida 400) → vida 6.164, dano 62; time de 2 com a mesma ficha → vida
+12.466.
+
+### Ele aprende teu estilo — e aprender abre brecha
+
+Contador de estilo por jogador durante a luta:
+
+- mesma **magia** repetida (a cada 4 acertos): ele aprende a bloquear,
+  cada repetição entra menos, teto de 70% de redução — nunca zera;
+- **arma** repetida (14 acertos): bloqueia igual;
+- bater de **longe** (5 acertos a >330px): aprende a encurtar, avançando
+  em disparada quando o alvo tá a >430px;
+- cercado de **servos** (6 acertos de servo): aprende a limpar área com
+  varredura girando a espada (dano ×1,5 em servo).
+
+Aprender uma coisa **abre brecha de 8s**: +30% de dano vindo do resto.
+Trocar de estratégia é o caminho — repetir o mesmo golpe é o que ele quer.
+Anúncio em floater/toast e status dentro da barra do chefe; convidado vê
+aprendizado/ilusão/cavalo pelo snapshot (`cav` no inimigo), com toast
+próprio. Dano do convidado agora leva `dados.magia` pra o host registrar
+o aprendizado por jogador.
+
+**Memória entre visitas**: contadores persistem por conta
+(`rpg-masmorras-cavaleiro-memoria-v1`, sincroniza no perfil igual ao
+restante do progresso, sem tocar em nada mais). Magia favorita (≥4 usos
+acumulados) já entra aprendida no nível 2 na próxima ida; longe/servos
+também pré-aprendem. Visitas e vitórias contam.
+
+### Ilusão e o cavalo roxo alado
+
+Depois de 8s de luta (recarga 26s), ele **some por 0,9s e volta vestido
+de um dos jogadores** — mesmo nome, mesma skin, mesma arma, placa igual à
+de um remoto — por 12s. Um dos dois é falso; descobre pelo comportamento.
+Solo, vira cópia do próprio jogador. Em time, escolhe quem imitar entre
+quem tá na luta (skin/arma dos remotos agora viajam na presença de luta).
+
+Pressionado (vida <55%, de novo <25%), **chama o cavalo roxo alado** de
+aura brilhante, que chega voando e ele monta: velocidade ×1,85 e
+**investida telegrafada** a 860px/s atravessando o pátio (dano ×1,15).
+Apanhar montado até somar 16% da vida máxima **derruba ele da sela**:
+caído, toma dano extra enquanto levanta, depois volta ao mano a mano.
+O roxo aqui é do cavalo (assinatura pedida pelo Caio), não cor de UI.
+
+### Indomável
+
+Único boss que o **Levantar Servo não recruta**: tentar levantar o corpo
+dissolve ele em névoa com a frase "Eu não sirvo a ninguém", **sem cobrar
+mana**. Cadáver leva `indomavel` também no snapshot, então vale pro
+convidado igual. Drop: ferro + Fragmento de Alma, ouro/XP na medida da
+ficha do time.
+
+### Visual, livro e replicação
+
+Armadura negra fosca gasta, elmo fechado com fenda estreita e olhos frios
+brilhando, capa rasgada, espada longa (referência gerada e aprovada pelo
+Caio). Fortaleza fria azul-acinzentada: janelas estreitas de luz fria,
+estandartes rasgados sem brasão, marcas de espada na parede, tochas de
+chama fria — cada masmorra é um lugar, não um filtro (DESIGN.md). Tema
+musical próprio (74 bpm). Livro novo na biblioteca, **"O Cavaleiro que
+Aprende"** (5 páginas: puzzle, escala, aprendizado/brecha, ilusão/cavalo,
+indomável); contador de livros do portal virou `BOOKS.length`.
+Servidor aceita destino `cavaleiro`; cena entra em
+`ONL_DESTINO_POR_CENA`/`onlEhMasmorra`, então time e sala desta rede
+replicam igual às outras masmorras.
+
+### Testes
+
+`test/cavaleiro.js` novo (portal/puzzle/escala simulada em 4 fichas/
+aprendizado/ilusão/cavalo/indomável/memória/replicação) entrou no
+`npm test` — **suíte inteira verde, exit 0**. `test/rei-demonio.js`
+ajustado pro portal do Rei em x:1010 e pro bloco da masmorra que não é
+mais o último do arquivo. E2E dois jogadores (Playwright, servidor local
+descartável): solo resolve os 3 puzzles, escala solo/time medida,
+aprendizado + brecha + memória, ilusão cópia, cavalo monta/derruba,
+indomável sem custo, coop nas placas com snapshot pro convidado, host
+aprendendo a magia da convidada, mobile 915×412 sem corte — tudo verde.
+Ressalva honesta: balanceamento fino (46 pancadas, limiares de
+aprendizado, investida) só playtest de verdade confirma.
+
+---
+
 ## 2026-12-20 (parte 25) — Rei Demônio sem teto de nível + conserto no aviso do convidado
 
 ### Avaliar: aviso do convidado ficou mudo depois do redesenho (parte 24)

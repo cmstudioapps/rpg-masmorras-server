@@ -170,7 +170,7 @@ membro entrando/saindo de instância).
 ### Portal e instância
 
 ```json
-{ "type": "portal", "destino": "gladiador" }   // gladiador | dragao | furia | demonio | biblioteca
+{ "type": "portal", "destino": "gladiador" }   // gladiador | dragao | furia | demonio | cavaleiro | biblioteca
 { "type": "sairInstancia" }                    // volta pro lobby
 ```
 
@@ -195,6 +195,33 @@ Rei Demônio (evolução por entrada): `entrouInstancia` de destino
 um passinho (teto 30, guardado no banco do servidor). `membroEntrou`
 na mesma ida carrega o `reiNivel` atualizado, pra quem entrou primeiro
 ficar sabendo do nível final quando o time termina de entrar. No
+snapshot, o Cavaleiro das Trevas leva `cav` (jogadores da escala,
+aprendido, brechaT, regeneração — `regenPausaT`, `regenAtiva`,
+`regenPorSegundo`, `regenUltimo`, `regenPulso` pro número verde do
+convidado — vínculo da ilusão (`vinculoUltimo`, `vinculoPulso`,
+`vinculoAlvoNome`, `vinculoAlvoToken`; ilusao leva `token`/`vidaMax`
+do clonado) e o eco em si vai como `acao:"vinculoIlusao"` do host pro
+clonado aplicar com piso de 1; invocação de chefe controlado leva
+`invocacoes`, `invocandoTipo`, `controladoTipo`, `controladoT`,
+`controladoAlvoNome`, e o inimigo fantoche leva `controlado`/
+`controladoNome` — barra do chefe continua sendo a do Cavaleiro,
+morte/drop do fantoche vão com `boss:false` — cavalo, ilusao
+nome/skin/arma/nivel/t) e o
+snapshot leva `dados.puzzle` (tipo/resolvido/placas/alavancas/runas);
+convidado puxando alavanca manda `acao:"puzzle"` pro host aplicar;
+intenção de dano leva `dados.magia` pro aprendizado por jogador.
+Rolagem do Cavaleiro: estado `cavRolando` + `cav.rolando` no snapshot
+(invencível rolando — convidado nem manda intenção de dano; host
+descarta golpe, gelo, medo e Prisão nele). Levantar aprendido por
+jogador: `cav.levantarAprendido` (token→nome) no snapshot, cadáver
+dele leva `levantarBloqueados` (tokens), e convidado que levanta um
+cadáver na luta manda `acao:"levantouServo"` pro host registrar —
+o Levantar daquele jogador não funciona mais no Cavaleiro; o do
+companheiro continua valendo. Magia Prisão (nível 201+): ação
+`magia` leva `dados.tempo`/`alvoIdx`/`alvoServoId`/`alvoDuelProxy`;
+host aplica a jaula no inimigo (chefe resiste, tempo curto),
+oponente de duelo aplica em si/no servo; snapshot do inimigo leva
+`prisaoT`/`prisaoImuneT` pra jaula e contador aparecerem pro time.
 snapshot, o inimigo Rei leva `reiNivel`, `dmg`, `avaliacaoUsos`,
 `avaliacaoLiberados`, `pressaoNivel` e `avaliacao`
 (`{ fase: "avaliando"|"bonus", t, alvoNome, alvoNivel, uso, criterio:
@@ -204,15 +231,18 @@ avaliado, absorve antes da vida e some na expiração; Avaliar tem até
 3 usos por luta: o 1º cedo, o 2º e o 3º liberados sob pressão — vida
 cruzando 70%/40% ou perdendo 10% da vida em 12s — e o 2º uso sempre
 escolhe o jogador mais forte do time, maior nível) e os
-cadáveres levam `reiNivel`; a rajada de vento do Rei vai como
+cadáveres levam `reiNivel`/`indomavel`; a rajada de vento do Rei vai como
 `acao:"rajadaRei"` com `dados { cena, sala, x, y, r }` (cada convidado
 empurra o próprio corpo) e o efeito `vento` entra nos efeitos do
 snapshot. Intenção de dano (`dano`) marca `dados.deServo` quando o
 golpe foi de servo — dano de servo não conta na avaliação do Rei. A
 vida máxima de cada jogador viaja no fim do campo `anim` da presença
-(`a-<arma>-<nivelArma>-<vidaPct>-<golpe>-<andando>-<rolando>-<conjurando>-<vidaMax>`;
+(`a-<arma>-<nivelArma>-<vidaPct>-<golpe>-<andando>-<rolando>-<conjurando>-<vidaMax>-<prisaoT>`;
 cliente antigo ignora o sufixo) — é ela que o host usa pra calcular o
-escudo de quem o Rei escolheu avaliar.
+escudo de quem o Rei escolheu avaliar. `prisaoT` (Caio, 2026-12-21) é
+os segundos restantes da Prisão em quem manda a presença — sem isso
+a gaiola da magia Prisão só aparecia pra quem estava preso, nunca pra
+quem olhava de fora (time ou oponente de duelo).
 { "type": "membroSaiu", "token": "bia", "nome": "Bia", "instanciaId": "inst_ab12cd",
   "motivo": "saiu|desconectou" }
 { "type": "host", "instanciaId": "inst_ab12cd", "hostToken": "bia", "voceHost": true }

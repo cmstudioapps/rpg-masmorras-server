@@ -58,7 +58,7 @@ const SNAPSHOT_MAX_BYTES = 128 * 1024;    // snapshot do host (inimigos/boss)
 const RELAY_MAX_BYTES = 16 * 1024;        // dano/ação/evento/drop/morte...
 const WS_LIMITE_POR_SEGUNDO = 120;        // mensagens/s por conexão (presença+snapshot cabem folgado)
 const WS_MAX_CONEXOES = 200;
-const DESTINOS = ['gladiador', 'dragao', 'furia', 'demonio', 'biblioteca'];
+const DESTINOS = ['gladiador', 'dragao', 'furia', 'demonio', 'cavaleiro', 'biblioteca'];
 const DUELO_TTL_MS = Number(process.env.RPG_DUELO_TTL_MS || CONVITE_TTL_MS);       // convite de duelo expira em ~30 s
 const DUELO_COOLDOWN_MS = Number(process.env.RPG_DUELO_COOLDOWN_MS || CONVITE_COOLDOWN_MS); // anti-spam igual ao de time
 const DUELO_MAX_MS = Number(process.env.RPG_DUELO_MAX_MS || 30 * 60 * 1000); // teto de segurança da arena (30 min)
@@ -505,7 +505,7 @@ async function sincronizarConta(key) {
 }
 function resolverConflitoSync(key, conta, remotoDados) {
   const agora = new Date().toISOString();
-  const aviso = 'Teu progresso mudou no servidor do jogo e aqui ao ' +
+  const textoAviso = 'Teu progresso mudou no servidor do jogo e aqui ao ' +
     'mesmo tempo, recruta. Valeu o do servidor do jogo; a cópia daqui ' +
     'ficou guardada no servidor local.';
   db.transaction(() => {
@@ -516,11 +516,11 @@ function resolverConflitoSync(key, conta, remotoDados) {
       progresso: JSON.stringify(remotoDados.perfil), agora });
     stmtSync.salvarLigacao.run({ key,
       token: stmtSync.buscarLigacao.get(key).token,
-      baseHash: remotoDados.hash, aviso, agora });
+      baseHash: remotoDados.hash, aviso: textoAviso, agora });
   })();
   const jogador = typeof jogadores !== 'undefined' ? jogadores.get(key) : null;
-  if (jogador) aviso(jogador, aviso);
-  return { estado: 'conflito', aviso };
+  if (jogador) aviso(jogador, textoAviso);
+  return { estado: 'conflito', aviso: textoAviso };
 }
 /* login local com conta que só existe no global: confere lá, traz tudo */
 async function importarContaDoGlobal(username, password) {
