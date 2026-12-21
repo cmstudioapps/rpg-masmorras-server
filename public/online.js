@@ -3014,11 +3014,13 @@ function onlDepoisDoLogin(){
     var perfil = (r.dados && r.dados.perfil) || null;
     /* conta antiga (legado): o servidor devolve perfil null + legado.
        Ignora o formato antigo com elegância: vale o snapshot local,
-       se houver um deste mesmo dono no aparelho. */
-    onlPrepararProgresso(perfil);
+       se houver um deste mesmo dono no aparelho. O "true" diz que o
+       servidor CONFIRMOU o perfil (null = conta sem progresso salvo):
+       é isso que separa conta nova de falha de rede. */
+    onlPrepararProgresso(perfil, true);
     onlEntrarNoJogo();
   }).catch(function(){
-    onlPrepararProgresso(null);
+    onlPrepararProgresso(null, false);
     onlEntrarNoJogo();
     onlToast("Entrei sem carregar o perfil da conta, recruta — " +
       "vou salvar teu progresso assim que a conexão firmar.", "#ffb03a");
@@ -3072,7 +3074,10 @@ function onlEntrarNoJogo(){
 }
 
 onlEl("onlSairBtn").addEventListener("click", function(){
-  /* salva, encerra a sessão e recarrega: próximo recruta entra limpo */
+  /* salva, encerra a sessão e recarrega: próximo recruta entra limpo.
+   * A marca do dono (ONL_DONO_KEY) FICA: é ela que diz de quem é o
+   * progresso guardado no aparelho. Apagar a marca no logout era o
+   * que fazia a conta nova seguinte herdar o nível de quem saiu. */
   var btn = this;
   btn.disabled = true; btn.textContent = "Salvando…";
   onlSalvarAgora().catch(function(){}).then(function(){
@@ -3081,7 +3086,6 @@ onlEl("onlSairBtn").addEventListener("click", function(){
   }).then(function(){
     try{
       localStorage.removeItem(ONL_SESSAO_KEY);
-      localStorage.removeItem(ONL_DONO_KEY);
     }catch(e){}
     onlFecharDeProposito = true;
     onlRedeFecharPares();
@@ -3125,7 +3129,7 @@ function onlMontarPerfil(){
   if (snap) perfil[ONL_CONTA_KEY] = JSON.stringify(snap);
   return perfil;
 }
-function onlPrepararProgresso(perfil){
+function onlPrepararProgresso(perfil, perfilConfirmado){
   var donoLocal = null;
   try{ donoLocal = localStorage.getItem(ONL_DONO_KEY); }catch(e){}
   if (perfil && typeof perfil === "object"){
@@ -3144,14 +3148,24 @@ function onlPrepararProgresso(perfil){
       }catch(e){}
     });
     onlUltimoSalvo = JSON.stringify(onlMontarPerfil());
-  } else if (donoLocal && donoLocal !== onlToken){
-    /* outro recruta usou este aparelho: não herda progresso alheio */
+  } else if (donoLocal !== onlToken &&
+             (donoLocal || perfilConfirmado)){
+    /* Progresso no aparelho que NÃO é desta conta: outro recruta
+     * usou o aparelho (dono diferente) ou ninguém assinou o save
+     * local (save offline antigo / dono apagado no logout antigo).
+     * Sem perfil salvo no servidor, conta nova nasce do zero —
+     * era aqui que ela herdava nível 100+ de quem jogou antes no
+     * aparelho e ainda salvava a herança na conta nova.
+     * Só limpa com perfil confirmado pelo servidor ou dono
+     * conhecido diferente: em falha de rede, sem dono conhecido,
+     * vale o local pra não apagar progresso de quem só caiu. */
     ONL_CHAVES_PROGRESSO.concat([ONL_CONTA_KEY]).forEach(function(chave){
       try{ localStorage.removeItem(chave); }catch(e){}
     });
     onlUltimoSalvo = "";
   } else {
-    /* sem perfil no servidor (conta nova ou legado): vale o local */
+    /* mesmo dono no aparelho e nada salvo no servidor (ou rede
+       falhou sem dono conhecido): vale o local */
     onlUltimoSalvo = "";
   }
   try{ localStorage.setItem(ONL_DONO_KEY, onlToken); }catch(e){}
@@ -4568,6 +4582,8 @@ function onlSerializarInimigo(e, idx){
     shieldUp:!!e.shieldUp, swingT:onlR1(e.swingT || 0),
     boss:!!e.boss, dead:!!e.dead, seen:!!e.seen,
     freezeT:onlR1(e.freezeT || 0), stunT:onlR1(e.stunT || 0),
+    prisaoT:onlR1(e.prisaoT || 0),
+    prisaoImuneT:onlR1(e.prisaoImuneT || 0),
     fearT:onlR1(e.fearT || 0), phase:e.phase || 0,
     seated:onlR1(e.seated || 0),
     reiNivel:e.reiNivel || 0, dmg:Math.round(e.dmg || 0),
@@ -4604,6 +4620,8 @@ function onlSerializarInimigo(e, idx){
       controladoT:onlR1(Math.max(0, e.cav.controladoT || 0)),
       controladoAlvoNome:String(e.cav.controladoAlvoNome || "").slice(0, 24),
       cavalo:e.cav.cavalo || "",
+      rolando:e.state === "cavRolando",
+      levantarAprendido:e.cav.levantarAprendido || {},
       ilusao:e.cav.ilusao ? {
         nome:String(e.cav.ilusao.nome || "").slice(0, 24),
         token:String(e.cav.ilusao.token || "").slice(0, 40),
@@ -4689,7 +4707,8 @@ function onlEnviarSnapshot(){
       return { type:c.type, x:onlR1(c.x), y:onlR1(c.y), r:c.r,
                boss:!!c.boss, face:Math.round((c.face||0)*1000)/1000,
                reiNivel:c.reiNivel || 0,
-               indomavel:!!c.indomavel, controlado:!!c.controlado,
+               controlado:!!c.controlado,
+               levantarBloqueados:c.levantarBloqueados || undefined,
                t:onlR1(c.t || 30) };
     });
   }
@@ -4732,6 +4751,7 @@ function onlNovoInimigoRemoto(s){
     state:s.state || "chase", stateT:s.stateT || 0, atkCd:1,
     patternCd:3, phase:s.phase || 0, burnT:0, bleedT:0,
     freezeT:s.freezeT || 0, slowT:0, stunT:s.stunT || 0,
+    prisaoT:s.prisaoT || 0, prisaoImuneT:s.prisaoImuneT || 0,
     fearT:s.fearT || 0, dotAcc:0, alpha:s.alpha == null ? 1 : s.alpha,
     shieldUp:!!s.shieldUp, summonStage:0, chargeDir:0, hitDone:false,
     seed:Math.random()*100, seen:!!s.seen, stepBackT:0,
@@ -4804,6 +4824,7 @@ function onlAplicarSnapshot(msg){
     e.shieldUp = !!s.shieldUp; e.swingT = s.swingT || 0;
     e.boss = !!s.boss; e.dead = !!s.dead; e.seen = !!s.seen;
     e.freezeT = s.freezeT || 0; e.stunT = s.stunT || 0;
+    e.prisaoT = s.prisaoT || 0; e.prisaoImuneT = s.prisaoImuneT || 0;
     e.fearT = s.fearT || 0; e.phase = s.phase || 0;
     e.seated = s.seated || 0;
     if (s.reiNivel){ e.reiNivel = s.reiNivel;
@@ -4867,6 +4888,15 @@ function onlAplicarSnapshot(msg){
       if (cavAntes.cavalo !== "montado" && e.cav.cavalo === "montado")
         onlToast("Ele montou no cavalo roxo alado, recruta — investida " +
           "vem aí. Bate até derrubar da sela.", "#d9c2ff");
+      var levAntes = cavAntes.levantarAprendido || {};
+      Object.keys(e.cav.levantarAprendido || {}).forEach(function(k){
+        if (!levAntes[k])
+          onlToast("O Cavaleiro viu " + e.cav.levantarAprendido[k] +
+            " levantar um cadáver e aprendeu, recruta: o Levantar " +
+            "Servo DELE não funciona mais no Cavaleiro nesta luta. " +
+            "Quem ele não viu levantando ainda pode recrutar.",
+            "#8fe3ff");
+      });
       if (cavAntes.cavalo === "montado" && !e.cav.cavalo && !e.dead)
         onlToast("Derrubado da sela! Janela aberta, recruta.", "#ffd23e");
       /* regeneração: mesmo número verde que o host vê, uma vez por
@@ -4957,7 +4987,9 @@ function onlAplicarSnapshot(msg){
     }).map(function(c){
       return { type:c.type, x:c.x, y:c.y, r:c.r, boss:!!c.boss,
                reiNivel:c.reiNivel || undefined,
-               indomavel:!!c.indomavel, controlado:!!c.controlado,
+               controlado:!!c.controlado,
+               levantarBloqueados:Array.isArray(c.levantarBloqueados)
+                 ? c.levantarBloqueados.slice(0, 8) : undefined,
                t:c.t || 30, face:c.face || 0 };
     });
     corpses = permanentes.concat(remotos);
@@ -5281,6 +5313,16 @@ function onlAcaoRemota(msg){
     }
     return;
   }
+  if (msg.acao === "levantouServo"){
+    if (onlHostAtivo() && dados.cena === scene && dados.sala === roomIdx &&
+        bossRef && bossRef.type === "cavaleiro" && !bossRef.dead &&
+        typeof cavaleiroAprenderLevantar === "function"){
+      cavaleiroAprenderLevantar(bossRef, msg.de || "convidado",
+                                msg.nome || "Recruta");
+      onlEnviarSnapshot();
+    }
+    return;
+  }
   if (msg.acao === "vinculoIlusao"){
     if (dados.cena !== scene || dados.sala !== roomIdx) return;
     if (dados.alvoToken && dados.alvoToken !== onlToken) return;
@@ -5326,12 +5368,43 @@ function onlAcaoRemota(msg){
         player.castAnimT = Math.max(player.castAnimT || 0, 0.6);
         floater(player.x, player.y - 64, "CONGELADO!", "#8fe3ff", 20);
       }
+      /* Prisão no duelo: jaula fecha em mim (20s) ou no meu servo */
+      if (dados.magia === "prisao"){
+        var tempoPrisao = onlClamp(onlNum(dados.tempo, 20), 1, 20);
+        if (dados.alvoDuelProxy &&
+            typeof aplicarPrisaoEmMim === "function" &&
+            (player.prisaoImuneT || 0) <= 0){
+          aplicarPrisaoEmMim(tempoPrisao);
+          player.prisaoImuneT = tempoPrisao + 10;
+        } else if (dados.alvoServoId){
+          var svPreso = servants.filter(function(x){
+            return x.id === dados.alvoServoId; })[0];
+          if (svPreso){
+            svPreso.prisaoT = Math.max(svPreso.prisaoT || 0, tempoPrisao);
+            floater(svPreso.x, svPreso.y - svPreso.r - 40,
+              "PRESO por " + tempoPrisao + "s!", "#ffd23e", 19);
+          }
+        }
+      }
     }
     /* efeitos de área do convidado valem no host: medo e gelo */
     if (onlHostAtivo() && dados.cena === scene && dados.sala === roomIdx){
-      if (dados.magia === "intimidacao"){
+      if (dados.magia === "prisao"){
+        var alvoPrisao = enemies[Math.round(onlNum(dados.alvoIdx, -1))];
+        if (alvoPrisao && !alvoPrisao.dead &&
+            !(alvoPrisao.type === "cavaleiro" &&
+              alvoPrisao.state === "cavRolando") &&
+            (alvoPrisao.prisaoImuneT || 0) <= 0 &&
+            typeof aplicarPrisao === "function"){
+          aplicarPrisao(alvoPrisao,
+            { level:5, prisaoTempo:onlClamp(onlNum(dados.tempo,20),1,20),
+              prisaoTempoBoss:onlClamp(onlNum(dados.tempo,4),1,8) });
+          onlEnviarSnapshot();
+        }
+      } else if (dados.magia === "intimidacao"){
         enemies.forEach(function(e){
           if (e.dead) return;
+          if (e.type === "cavaleiro" && e.state === "cavRolando") return;
           var d = Math.hypot(e.x - dados.x, e.y - dados.y);
           if (d < onlNum(dados.raio,215) + e.r){
             var fator = e.boss ? 0.16 : 1;
@@ -5342,6 +5415,7 @@ function onlAcaoRemota(msg){
       } else if (dados.magia === "gelo"){
         enemies.forEach(function(e){
           if (e.dead) return;
+          if (e.type === "cavaleiro" && e.state === "cavRolando") return;
           var d = Math.hypot(e.x - dados.x, e.y - dados.y);
           if (d < onlNum(dados.raio,185) + e.r)
             e.freezeT = Math.max(e.freezeT || 0,
@@ -5518,6 +5592,10 @@ hurtEnemy = function(e, dmg, dir, crit, w){
   }
   if (onlConvidadoAtivo()){
     if (!e || e.dead) return;
+    if (e.type === "cavaleiro" && e.state === "cavRolando"){
+      floater(e.x, e.y - e.r - 30, "rolou!", "#8fe3ff", 17);
+      return; /* invencível rolando: nem intenção de dano sai */
+    }
     var idx = enemies.indexOf(e);
     if (idx < 0) return;
     /* sensação local imediata; o HP de verdade vem no snapshot */
@@ -5700,6 +5778,13 @@ drawServant = function(s){
 /* magia conjurada por SERVO meu: aviso + efeito de área chegam no
  * outro lado igual à magia do jogador (projétil/efeito visual vai
  * pelo diff em tryServantCast, aqui vai o floater e o medo/gelo) */
+/* levantei um cadáver na frente do Cavaleiro: host registra que
+ * ele aprendeu o MEU Levantar (por jogador, sem comprometer time) */
+window.__onlLevantarNaLuta = function(){
+  if (!onlPodeReplicarVisual() || onlHostAtivo()) return;
+  onlEnviar({ type:"acao", acao:"levantouServo",
+    dados:{ cena:scene, sala:roomIdx } });
+};
 window.__onlMagiaServo = function(id, sv, alvo, stats){
   if (!onlPodeReplicarVisual()) return;
   onlEnviar({ type:"acao", acao:"magia",
@@ -5708,7 +5793,14 @@ window.__onlMagiaServo = function(id, sv, alvo, stats){
             raio:id === "intimidacao" ? stats.fearRadius
                  : id === "gelo" ? stats.freezeRadius : 0,
             tempo:id === "intimidacao" ? stats.fearTime
-                  : id === "gelo" ? stats.freezeTime : 0 } });
+                  : id === "gelo" ? stats.freezeTime
+                  : id === "prisao" && alvo
+                    ? prisaoTempoPara(alvo, stats) : 0,
+            alvoIdx:id === "prisao" && alvo ? enemies.indexOf(alvo) : -1,
+            alvoServoId:id === "prisao" && alvo && alvo.duelServoProxy
+              ? alvo.duelServoId : null,
+            alvoDuelProxy:id === "prisao" && alvo && alvo.duelProxy
+              ? true : false } });
 };
 tryServantCast = function(s, foe){
   var foto = onlPodeReplicarVisual() ? onlFotoVisuais() : null;
@@ -5741,7 +5833,16 @@ castSpell = function(){
               raio:magiaAntes === "intimidacao" ? stats.fearRadius
                    : magiaAntes === "gelo" ? stats.freezeRadius : 0,
               tempo:magiaAntes === "intimidacao" ? stats.fearTime
-                    : magiaAntes === "gelo" ? stats.freezeTime : 0 } });
+                    : magiaAntes === "gelo" ? stats.freezeTime
+                    : magiaAntes === "prisao" && window.__prisaoAlvo
+                      ? prisaoTempoPara(window.__prisaoAlvo, stats) : 0,
+              alvoIdx:magiaAntes === "prisao" && window.__prisaoAlvo
+                ? enemies.indexOf(window.__prisaoAlvo) : -1,
+              alvoServoId:magiaAntes === "prisao" && window.__prisaoAlvo &&
+                window.__prisaoAlvo.duelServoProxy
+                ? window.__prisaoAlvo.duelServoId : null,
+              alvoDuelProxy:magiaAntes === "prisao" && window.__prisaoAlvo &&
+                window.__prisaoAlvo.duelProxy ? true : false } });
   }
   return r;
 };
@@ -5853,6 +5954,8 @@ tryRaiseServant = function(){
   return origTryRaiseServant();
 };
 updatePlayer = function(dt){
+  if (player) player.prisaoImuneT =
+    Math.max(0, (player.prisaoImuneT || 0) - dt);
   var travado = onlDueloTravado() || (onlDuelo && onlDuelo.invocando);
   var px = player.x, py = player.y;
   var r = origUpdatePlayer(dt);

@@ -210,6 +210,18 @@ nome/skin/arma/nivel/t) e o
 snapshot leva `dados.puzzle` (tipo/resolvido/placas/alavancas/runas);
 convidado puxando alavanca manda `acao:"puzzle"` pro host aplicar;
 intenção de dano leva `dados.magia` pro aprendizado por jogador.
+Rolagem do Cavaleiro: estado `cavRolando` + `cav.rolando` no snapshot
+(invencível rolando — convidado nem manda intenção de dano; host
+descarta golpe, gelo, medo e Prisão nele). Levantar aprendido por
+jogador: `cav.levantarAprendido` (token→nome) no snapshot, cadáver
+dele leva `levantarBloqueados` (tokens), e convidado que levanta um
+cadáver na luta manda `acao:"levantouServo"` pro host registrar —
+o Levantar daquele jogador não funciona mais no Cavaleiro; o do
+companheiro continua valendo. Magia Prisão (nível 201+): ação
+`magia` leva `dados.tempo`/`alvoIdx`/`alvoServoId`/`alvoDuelProxy`;
+host aplica a jaula no inimigo (chefe resiste, tempo curto),
+oponente de duelo aplica em si/no servo; snapshot do inimigo leva
+`prisaoT`/`prisaoImuneT` pra jaula e contador aparecerem pro time.
 snapshot, o inimigo Rei leva `reiNivel`, `dmg`, `avaliacaoUsos`,
 `avaliacaoLiberados`, `pressaoNivel` e `avaliacao`
 (`{ fase: "avaliando"|"bonus", t, alvoNome, alvoNivel, uso, criterio:

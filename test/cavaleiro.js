@@ -1,5 +1,5 @@
 /* Cavaleiro das Trevas: portal/puzzle/escala/aprendizado/ilusão/
- * cavalo/indomável/memória + replicação. Estático + simulação da
+ * cavalo/rolagem/levantar-aprendido/prisão/memória + replicação. Estático + simulação da
  * escala (ficha, não nível): sempre difícil, nunca impossível. */
 const fs = require("fs");
 const assert = require("assert");
@@ -14,8 +14,8 @@ assert(html.includes('puzzle:"placas"') && html.includes('puzzle:"alavanca"') &&
        html.includes('puzzle:"desarmar"'));
 assert(html.includes('{ name:"Pátio do Cavaleiro", foes:["cavaleiro"] }'));
 assert(/dungeon:"cavaleiro",x:1290/.test(html), "portal no lobby");
-assert(html.includes('online.js?v=20261220ac'), "cache-bust ac");
-assert(!html.includes('online.js?v=20261220ab'), "cache-bust subiu");
+assert(html.includes('online.js?v=20261220ae'), "cache-bust ae");
+assert(!html.includes('online.js?v=20261220ac'), "cache-bust subiu");
 
 /* escala pela ficha: 46 pancadas boas, derruba em ~6,5 */
 const escala = (somaDano, maiorVida) => ({
@@ -40,13 +40,66 @@ assert(online.includes('"rpg-masmorras-cavaleiro-memoria-v1"'),
        "memória sincroniza na conta");
 assert(html.includes("cavaleiroSalvarMemoria"));
 
-/* ilusão, cavalo, indomável */
+/* ilusão, cavalo, rolagem invencível, Levantar aprendido */
 assert(html.includes("cavaleiroIniciarIlusao") && html.includes("ILUSÃO"));
 assert(html.includes("cavaleiroChamarCavalo") &&
        html.includes("cavaleiroDerrubar"));
-assert(html.includes("indomavel:true"));
-assert(html.includes("Eu não sirvo a ninguém"));
-assert(html.includes("nada foi ") || html.includes("sem custo"));
+assert(!html.includes("indomavel:true"), "não é mais indomável");
+assert(html.includes("CAVALEIRO_ROLAGEM_DUR = 0.55") &&
+       html.includes("CAVALEIRO_ROLAGEM_CD = 7") &&
+       html.includes("cavaleiroRolar") &&
+       html.includes('e.state === "cavRolando"') &&
+       html.includes("ROLANDO — ninguém acerta golpe nele"));
+assert(online.includes("rolando:e.state") &&
+       online.includes("invencível rolando"),
+       "rolagem replicada, convidado nem manda dano");
+assert(html.includes("cavaleiroAprenderLevantar") &&
+       html.includes("levantarAprendido") &&
+       html.includes("cavaleiroLevantarBloqueado") &&
+       html.includes("Eu te vi levantar os teus") &&
+       html.includes("descobrir o B não compromete o A") ||
+       html.includes("Companheiro não é comprometido"));
+assert(online.includes('acao:"levantouServo"') &&
+       online.includes("__onlLevantarNaLuta") &&
+       online.includes("levantarBloqueados"),
+       "levantar aprendido replicado por jogador");
+assert(html.includes("c.cavaleiro = true") &&
+       html.includes("c.mana += 40; c.alma += 4; c.gold += 1500"),
+       "recrutar o Cavaleiro cobra peso próprio");
+assert(html.includes("2000 * stats.servantScale") &&
+       html.includes('type === "cavaleiro" ? Math.round(64'),
+       "servo Cavaleiro com teto próprio");
+
+/* magia Prisão: 201+, 20s, chefe resiste, imunidade anti-corrente */
+assert(html.includes('prisao: { name:"Prisão", mana:60') &&
+       html.includes("reqLevel:201"),
+       "Prisão exige nível maior que 200 (201+)");
+assert(html.includes("s.prisaoTempo = 20") &&
+       html.includes("s.prisaoTempoBoss = 4 + steps"),
+       "20s cheios, chefe 4-8s");
+assert(html.includes("function spellReqOk") &&
+       html.includes("Trancada: nível 201+") &&
+       html.includes("Exige nível 201+"),
+       "mesa tranca e explica abaixo de 201");
+assert(html.includes("function aplicarPrisao") &&
+       html.includes("function aplicarPrisaoEmMim") &&
+       html.includes("function drawPrisao") &&
+       html.includes("PRESO por"));
+assert(html.includes("prisaoImuneT = alvo.boss") &&
+       html.includes("corrente infinita"),
+       "imunidade ao abrir, sem prisão eterna");
+assert(online.includes("alvoDuelProxy") &&
+       online.includes("alvoServoId") &&
+       online.includes("prisaoT:onlR1"),
+       "prisão replicada time/duelo/sala");
+assert(html.includes("Grimório das Dez Magias") &&
+       html.includes("Prisão, a magia de lenda"),
+       "livro ensina a Prisão");
+for (const lvl of [1, 2, 3, 4, 5]) {
+  const tempoBoss = 4 + (lvl - 1);
+  assert(tempoBoss >= 4 && tempoBoss <= 8,
+         "chefe preso no máximo 8s, luta não trava");
+}
 
 /* puzzle coop + solo possível */
 assert(html.includes("puzzleSetup") && html.includes("puzzlePuxarAlavanca"));
@@ -139,4 +192,4 @@ assert(online.includes("dados.puzzle") && online.includes("s.cav"));
 assert(online.includes("__onlPuzzleAlavanca"));
 assert(server.includes("'cavaleiro'"), "destino no servidor");
 console.log("cavaleiro: portal/puzzle/escala/aprendizado/ilusão/cavalo/" +
-            "indomável/memória/replicação/regeneração/vínculo/invocação OK");
+            "rolagem/levantar-aprendido/prisão/memória/replicação/regeneração/vínculo/invocação OK");

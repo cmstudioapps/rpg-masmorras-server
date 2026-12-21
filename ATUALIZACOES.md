@@ -7,6 +7,144 @@ mudança, não só o que foi feito.
 
 ---
 
+## 2026-12-20 (parte 29) — Conta nova nasce nível 1 (fim da herança do aparelho)
+
+Bug reportado pelo Caio: "contas novas por algum motivo estão
+chegando já no nível maior que 100". Cache-bust
+`online.js?v=20261220ae`.
+
+**Causa, reproduzida em E2E antes da correção:** o servidor sempre
+criou conta limpa (progresso `null`); quem herdava era o cliente.
+Ao entrar, `onlPrepararProgresso` só limpava o progresso guardado
+no aparelho quando a marca do dono (`rpg-masmorras-dono-local-v1`)
+existia e era de outro jogador. Dois caminhos furavam isso:
+(1) o **logout apagava a marca do dono** mas deixava o progresso
+no aparelho — a conta nova seguinte encontrava save sem dono e
+caía no "vale o local"; (2) **save offline antigo** no aparelho
+nunca teve marca. Resultado medido: veterano nível 150 saiu da
+conta, conta nova no mesmo aparelho nasceu **nível 150 com o ouro
+dele**; save offline nível 130 fez a conta nova nascer **130**. E
+pior: o salvamento automático gravava a herança na conta nova,
+cimentando o nível alheio nela.
+
+**Correção, só cliente:** o login agora diz se o servidor
+**confirmou** o perfil. Sem perfil salvo no servidor e save local
+que não é desta conta (dono diferente OU ninguém assinou o save),
+o aparelho é limpo e a conta nasce do zero, nível 1. O logout
+**mantém a marca do dono**. Conta existente com perfil salvo não
+muda nada (perfil manda, aparelho é semeado dele); mesmo dono sem
+perfil salvo continua valendo o local dele; falha de rede ao
+buscar o perfil, sem dono conhecido, continua valendo o local —
+não apaga progresso de quem só caiu da rede.
+
+**Verificação:** E2E dois contextos (`e2e-conta-nova-nivel.js`):
+veterano 150 sai → conta nova nível 1 sem o ouro; conta nova salva
+e recarrega → continua 1; veterano volta → 150 e ouro intactos;
+save offline 130 sem dono → conta nova nível 1; aparelho limpo →
+nível 1. Garantias estáticas em `test/conta-nova.js` (entra no
+`npm test`). Contas que já nasceram herdando nível não são
+mexidas — progresso de ninguém é apagado retroativamente.
+
+## 2026-12-20 (parte 28) — Cavaleiro rola, aprende o Levantar e magia Prisão
+
+Três pedidos do Caio na mesma leva. Cache-bust
+`online.js?v=20261220ad`.
+
+### Rolagem invencível
+
+"Ele pode rolar tbm, e durante isso ninguém consegue acertar
+golpes." O Cavaleiro agora **rola pra longe/lado** de quem ameaça:
+**0,55s de rolagem a 640px/s, recarga de 7s**, corpo girando de
+verdade com poeira e rótulo "ROLANDO". Durante a rolagem ele é
+**invencível**: golpe de arma/magia/servo não entra (floater
+"rolou!"), gelo e intimidação de área não pegam, a jaula da Prisão
+não fecha, dano contínuo não ticka — e golpe nenhum alimenta
+aprendizado, vínculo ou pausa de regeneração. Não rola montado,
+comandando fantoche nem disfarçado de ilusão (não empilha truque).
+Snapshot leva estado `cavRolando` + `cav.rolando`; convidado nem
+manda intenção de dano enquanto ele rola, e a barra anuncia
+"ROLANDO — ninguém acerta golpe nele agora".
+
+### Levantar aprendido por jogador (fim do indomável)
+
+Correção do Caio: "ele não deve ser imune aquela magia lá, o
+jogador pode sim levantá-lo. Porém se ele aprender durante a luta
+q vc usa essa magia, a partir daí não funciona mais nele" — e "isso
+é por jogador, descobrir q jogador b usa não compromete jogador A
+mesmo em time".
+
+Critério claro e anunciado: **levantar um cadáver na frente dele
+durante a luta** (sala do Cavaleiro, ele vivo). Na hora ele aprende
+**aquele jogador** (floater + toast nomeando, status da barra lista
+quem ele já descobriu, snapshot `cav.levantarAprendido` avisa o
+time). A partir daí, o Levantar **daquele jogador** não funciona
+mais no Cavaleiro: o corpo dissolve em névoa ("Eu te vi levantar
+os teus."), sem custo. O companheiro que ele não viu levantando
+**continua podendo recrutar** — o cadáver dele carrega
+`levantarBloqueados` (tokens) e cada um confere o seu. Vale só
+nesta luta: visita nova, ele precisa ver de novo (a memória entre
+visitas ignora Levantar Servo de propósito).
+
+Recrutar ele cobra peso próprio, menor que o do Rei: **+40 de
+mana, +4 Fragmentos de Alma e 1.500 de ouro** além do custo do
+exército, preço inteiro no botão/prompt. Como servo, teto próprio
+igual ao Rei (2.000 de vida × escala da magia, dano 64 × escala,
+velocidade 152) e os tetos de sempre: **10 na masmorra, 5 no
+duelo**, morte permanente na masmorra. Convidado que levanta na
+luta manda `acao:"levantouServo"` e o host registra o aprendizado
+no token dele — sala desta rede, mesmo caminho.
+
+### Magia nova: Prisão (nível maior que 200)
+
+"Cria também magia nova pra jogador chamada 'prisão' que aprisiona
+o adversário por 20s, seja em masmorras ou em duelos em arena.
+Contra player e contra npc como qualquer outra magia. Mas tem q
+ter um visual bonito a prisão. E o requisito é nível maior q 200"
+(correção do Caio: 201+, não 100).
+
+- **Requisito 201+** pra aprender **e** equipar: abaixo disso o
+  cartão na Mesa aparece trancado explicando ("Trancada: nível
+  201+ (tu é N)"), botão desabilitado, pergaminho não ensina.
+  Aprende por **4 Fragmentos de Alma + 6 de Ferro**; custa **60 de
+  mana** no Nv 1, só mana e sem cooldown como as outras.
+- **Efeito**: jaula fecha no adversário mais perto (alcance
+  460 + 28/nível) por **20 segundos** — monstro comum e jogador
+  (duelo) ficam os 20 cheios. Preso **não anda, não ataca e não
+  conjura** (nem rola pra fora), mas **pode ser acertado
+  normalmente** e dano não quebra as correntes — decisão justa:
+  a magia compra tempo e posição, não invencibilidade do alvo.
+- **Chefe resiste**: preso só **4s no Nv 1, até 8s no Nv 5** —
+  20s cheios num boss quebraria qualquer luta. Ao abrir, todo
+  mundo ganha **imunidade** (chefe 20s, jogador/monstro 10s) pra
+  ninguém viver em corrente infinita só com mana. Regra anunciada
+  na descrição da Mesa, no resumo de efeito e no livro (Grimório
+  virou "das Dez Magias", página nova "Prisão, a magia de lenda";
+  livro do Cavaleiro trocou "Indomável" por rolagem + Levantar).
+- **Visual**: jaula dourada desenhada — barras com ponta de lança,
+  arco no topo, travessas, correntes cruzadas se mexendo, cadeado
+  no centro, círculo rúnico girando no chão e contador "PRESO Ns"
+  — em monstro, jogador e servo; ícone próprio na Mesa e
+  demonstração no palco (jaula fecha no boneco com contador).
+- **Replicação**: ação `magia` leva alvo (`alvoIdx`/`alvoServoId`/
+  `alvoDuelProxy`) e tempo; host aplica no inimigo de verdade,
+  oponente de duelo aplica em si ou no servo dele, snapshot leva
+  `prisaoT`/`prisaoImuneT` pro time inteiro ver jaula e contador.
+  Servo também conjura Prisão se equipada nele. Cavaleiro rolando
+  escapa da jaula ("Ele rolou pra fora da jaula!", sem cobrar mana
+  — o alvo é conferido antes do custo).
+
+Testes: `npm test` inteiro verde (garantias novas em
+`test/cavaleiro.js`). E2E dois jogadores + duelo
+(`~/workspace/.tmp-pw/e2e-rolagem-levantar-prisao.js`): rolagem
+invencível medida (golpe, gelo e jaula não entram; recarga 7s),
+convidada levantando cadáver na luta ensina o Cavaleiro só contra
+ela (host ainda recruta o corpo dele; ela dissolve sem custo),
+Prisão trancada no nível 200 e aberta no 201, NPC preso 20s sem
+andar mas apanhando, chefe preso só o tempo reduzido, duelo com
+jaula de 20s no oponente travando movimento/conjuração.
+
+---
+
 ## 2026-12-20 (parte 27) — Cavaleiro: regeneração, vínculo e chefes controlados
 
 Pedido do Caio logo depois da parte 26: "Pode dar a esse boss poder
