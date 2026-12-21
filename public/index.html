@@ -2393,12 +2393,19 @@ var keyBindings = defaultKeyBindings();
   }
 })();
 function saveKeyBindings(){ saveJSONSetting(KEY_BINDINGS_KEY, keyBindings); }
-function keyLabel(action){ return keyBindings[action] ? keyBindings[action].label : "—"; }
+function keyLabel(action){
+  if (typeof controleEhInputAtivo === "function" && controleEhInputAtivo() &&
+      PAD_ACAO_LABEL[action])
+    return PAD_ACAO_LABEL[action];
+  return keyBindings[action] ? keyBindings[action].label : "—";
+}
 function keyActionLabel(action){
   var found = KEY_ACTIONS.filter(function(a){ return a.id === action; })[0];
   return found ? found.label : action;
 }
 function moveKeysLabel(){
+  if (typeof controleEhInputAtivo === "function" && controleEhInputAtivo())
+    return "Analógico/D-pad";
   return keyLabel("up") + " " + keyLabel("left") + " " + keyLabel("down") + " " + keyLabel("right");
 }
 var MOUSE_ACTION_OPTIONS = [
@@ -6429,6 +6436,23 @@ var keySettingsOpen = false;
  * de teclado (pausa, livro, painel, editor de controles etc.), sem
  * duplicar um sistema de navegação de menu à parte. */
 var padIndex = null;
+/* UI que se adapta ao controle (Caio, 2026-12-21): keyLabel() é a
+ * única função que todo HUD/prompt/biblioteca usa pra mostrar a
+ * tecla de cada ação — ganhou consciência de qual input foi usado
+ * por último (teclado real vs. controle), então ela já troca "J" por
+ * "A" sozinha em TODO LUGAR que já chamava keyLabel, sem tocar em
+ * nenhum desses textos. padUltimoUsoEm atualiza em qualquer stick/
+ * botão do controle; tecladoUltimoUsoEm só em keydown de verdade
+ * (os sintéticos do próprio controle vêm marcados e são ignorados
+ * aqui pra não se auto-promoverem a "teclado ativo"). */
+var padUltimoUsoEm = 0;
+var tecladoUltimoUsoEm = 0;
+var PAD_ACAO_LABEL = { attack:"A", dash:"B", interact:"X", potion:"Y",
+                       spell1:"L1", spell2:"R1", spell3:"L2", servo:"R2",
+                       bag:"Select", pause:"Start" };
+function controleEhInputAtivo(){
+  return padIndex != null && padUltimoUsoEm > tecladoUltimoUsoEm;
+}
 var padDeadzone = 0.24;
 var padDigital = { up:false, down:false, left:false, right:false,
                     attack:false, spell1:false, spell2:false, spell3:false,
@@ -6463,6 +6487,10 @@ function lerGamepad(){
   var rx = padLerEixo(gp, 2), ry = padLerEixo(gp, 3);
   var rm = Math.sqrt(rx*rx + ry*ry);
   padAim.x = rx; padAim.y = ry; padAim.magnitude = rm < padDeadzone ? 0 : rm;
+  var algumBotao = false;
+  for (var bi = 0; bi < gp.buttons.length; bi++)
+    if (padBotaoPressionado(gp, bi)){ algumBotao = true; break; }
+  if (lm > 0 || rm > padDeadzone || algumBotao) padUltimoUsoEm = Date.now();
   var emMenu = state !== "playing" && state !== "intro" && state !== "cutscene";
   for (var i = 0; i < gp.buttons.length; i++){
     var acao = PAD_BOTAO_ACAO[i];
@@ -6476,8 +6504,12 @@ function lerGamepad(){
         if (pressionado) padMenuConfirmar();
       } else if (!PAD_BOTAO_CONTINUO[i]){
         var bind = keyBindings[acao];
-        if (bind) window.dispatchEvent(new KeyboardEvent(
-          pressionado ? "keydown" : "keyup", { code:bind.code, bubbles:true }));
+        if (bind){
+          var evt = new KeyboardEvent(pressionado ? "keydown" : "keyup",
+            { code:bind.code, bubbles:true });
+          evt.__doControle = true; /* marca pra não contar como teclado real */
+          window.dispatchEvent(evt);
+        }
       }
     }
   }
@@ -6717,6 +6749,7 @@ applyDeviceMode();
 window.addEventListener("touchstart", onTouchInput, { passive:true });
 
 window.addEventListener("keydown", function(e){
+  if (!e.__doControle) tecladoUltimoUsoEm = Date.now();
   if (listeningKeyAction){
     e.preventDefault();
     if (!e.repeat) assignKeyBinding(listeningKeyAction, e);
