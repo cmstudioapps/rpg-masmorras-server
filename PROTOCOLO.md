@@ -237,9 +237,12 @@ empurra o próprio corpo) e o efeito `vento` entra nos efeitos do
 snapshot. Intenção de dano (`dano`) marca `dados.deServo` quando o
 golpe foi de servo — dano de servo não conta na avaliação do Rei. A
 vida máxima de cada jogador viaja no fim do campo `anim` da presença
-(`a-<arma>-<nivelArma>-<vidaPct>-<golpe>-<andando>-<rolando>-<conjurando>-<vidaMax>`;
+(`a-<arma>-<nivelArma>-<vidaPct>-<golpe>-<andando>-<rolando>-<conjurando>-<vidaMax>-<prisaoT>`;
 cliente antigo ignora o sufixo) — é ela que o host usa pra calcular o
-escudo de quem o Rei escolheu avaliar.
+escudo de quem o Rei escolheu avaliar. `prisaoT` (Caio, 2026-12-21) é
+os segundos restantes da Prisão em quem manda a presença — sem isso
+a gaiola da magia Prisão só aparecia pra quem estava preso, nunca pra
+quem olhava de fora (time ou oponente de duelo).
 { "type": "membroSaiu", "token": "bia", "nome": "Bia", "instanciaId": "inst_ab12cd",
   "motivo": "saiu|desconectou" }
 { "type": "host", "instanciaId": "inst_ab12cd", "hostToken": "bia", "voceHost": true }

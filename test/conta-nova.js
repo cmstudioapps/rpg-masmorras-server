@@ -10,7 +10,7 @@ const assert = require('assert');
 const html = fs.readFileSync('public/index.html', 'utf8');
 const online = fs.readFileSync('public/online.js', 'utf8');
 
-assert(html.includes('online.js?v=20261220ae'), 'cache-bust ae');
+assert(html.includes('online.js?v=20261221a'), 'cache-bust 20261221a');
 
 /* perfil confirmado pelo servidor separa conta nova de falha de rede */
 assert(online.includes('onlPrepararProgresso(perfil, true)'),

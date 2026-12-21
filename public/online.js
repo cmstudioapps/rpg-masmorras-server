@@ -578,6 +578,15 @@ window.__onlVinculoIlusao = function(token, eco, nome, x, y){
             x:onlR1(x || 0), y:onlR1(y || 0) } });
   return true;
 };
+window.__onlCavaleiroDominioGolpe = function(token, dano, nome, x, y){
+  if (!onlHostAtivo() || !token || token === "local") return false;
+  onlEnviar({ type:"acao", acao:"cavaleiroDominioGolpe",
+    dados:{ cena:scene, sala:roomIdx, alvoToken:token,
+            quantidade:Math.max(1, Math.round(dano || 1)),
+            nome:String(nome || "Recruta").slice(0, 24),
+            x:onlR1(x || 0), y:onlR1(y || 0) } });
+  return true;
+};
 window.__onlRajadaRei = function(e, raio){
   if (!onlHostAtivo()) return;
   onlEnviar({ type:"acao", acao:"rajadaRei",
@@ -3106,6 +3115,7 @@ function onlSnapshotDoHeroi(){
     spellSlots:player.spellSlots, activeSlot:player.activeSlot,
     spellLevels:player.spellLevels, manaLevel:player.manaLevel,
     skins:player.skins, skin:player.skin,
+    pets:player.pets, pet:player.pet,
     level:player.level, xp:player.xp, xpNext:player.xpNext,
     /* na arena o maxHp tá inflado (x6): o save guarda sempre o base */
     maxHp:(onlDuelo && onlDuelo.maxHpBase) || player.maxHp,
@@ -3297,7 +3307,25 @@ function onlAplicarSnapshotConta(){
   player.manaLevel = onlClamp(Math.round(onlNum(s.manaLevel,1)),1,5);
   player.skins = mapaValido(s.skins, SKINS, "padrao");
   player.skin = player.skins[s.skin] ? s.skin : "padrao";
-  player.level = onlClamp(Math.round(onlNum(s.level,1)),1,999);
+  /* bichinho de estimação (Caio, 2026-12-21): diferente da skin, dá
+   * pra não ter nenhum equipado — sem mapaValido (ela sempre força um
+   * dono por padrão, certo pra skin, errado pro pet) */
+  player.pets = {};
+  if (s.pets && typeof s.pets === "object")
+    Object.keys(PETS).forEach(function(id){ if (s.pets[id]) player.pets[id] = true; });
+  player.pet = (s.pet && player.pets[s.pet]) ? s.pet : null;
+  /* Tetos (Caio, 2026-12-21): mesmos valores de PLAYER_NIVEL_MAX/
+   * PLAYER_DMG_MULT_MAX/PLAYER_SPEED_MAX/PLAYER_CRIT_BONUS_MAX no
+   * index.html — com fallback pro caso (hoje não acontece: online.js
+   * carrega depois) de online.js rodar sem esses globais. Antes os
+   * tetos de dmgMult/velocidade (50/900) eram MENORES que o recorde
+   * real já salvo na base — teriam rebaixado a conta mais forte no
+   * próximo login dela; agora ficam acima com folga. */
+  var nivelMax = typeof PLAYER_NIVEL_MAX !== "undefined" ? PLAYER_NIVEL_MAX : 1200;
+  var dmgMultMax = typeof PLAYER_DMG_MULT_MAX !== "undefined" ? PLAYER_DMG_MULT_MAX : 800;
+  var speedMax = typeof PLAYER_SPEED_MAX !== "undefined" ? PLAYER_SPEED_MAX : 2700;
+  var critBonusMax = typeof PLAYER_CRIT_BONUS_MAX !== "undefined" ? PLAYER_CRIT_BONUS_MAX : 3;
+  player.level = onlClamp(Math.round(onlNum(s.level,1)),1,nivelMax);
   player.xp = Math.max(0, Math.round(onlNum(s.xp,0)));
   player.xpNext = Math.max(10, Math.round(onlNum(s.xpNext,
     40 + (player.level-1)*34)));
@@ -3307,9 +3335,10 @@ function onlAplicarSnapshotConta(){
   player.potions = Math.max(0, Math.round(onlNum(s.potions,2)));
   player.kills = Math.max(0, Math.round(onlNum(s.kills,0)));
   player.magicBase = onlClamp(onlNum(s.magicBase,34),1,100000);
-  player.speed = onlClamp(onlNum(s.speed,242),80,900);
-  player.critBonus = onlClamp(onlNum(s.critBonus,0),0,0.9);
-  player.dmgMult = onlClamp(onlNum(s.dmgMult,1),0.2,50);
+  player.speed = onlClamp(onlNum(s.speed,242),80,speedMax);
+  player.critBonus = onlClamp(onlNum(s.critBonus,0),0,critBonusMax);
+  player.dmgMult = onlClamp(onlNum(s.dmgMult,1),0.2,dmgMultMax);
+  if (player.level >= nivelMax) player.xp = 0;
   bossKills = { arena:0, dragao:0, noite:0, demonio:0, cavaleiro:0 };
   if (s.bossKills && typeof s.bossKills === "object")
     Object.keys(bossKills).forEach(function(id){
@@ -3441,11 +3470,16 @@ function onlAgendarReconexao(){
 }
 
 /* presença: o protocolo só carrega x/y/vx/vy/nivel/skin/ambiente/anim/
-   direcao. Arma+nível, vida %, golpe, movimento, rolamento e conjuração
-   vão codificados no `anim` (texto curto [A-Za-z0-9_:-] até 40):
-   a-<arma>-<nivelArma>-<vidaPct>-<golpe>-<andando>-<rolando>-<conjurando>-<vidaMax>
-   (vidaMax no fim: cliente antigo ignora, e é ela que o Avaliar do
-   Rei usa pra calcular o escudo de quem ele escolheu) */
+   direcao. Arma+nível, vida %, golpe, movimento, rolamento, conjuração,
+   Prisão e bichinho vão codificados no `anim` (texto curto
+   [A-Za-z0-9_:-] até 40):
+   a-<arma>-<nivelArma>-<vidaPct>-<golpe>-<andando>-<rolando>-<conjurando>-<vidaMax>-<prisaoT>-<pet>
+   (vidaMax, prisaoT e pet no fim: cliente antigo ignora; vidaMax é que
+   o Avaliar do Rei usa pra calcular o ganho de quem ele escolheu;
+   prisaoT — Caio, 2026-12-21 — é o segundo que faltava: a gaiola da
+   Prisão só rodava local, no próprio preso; sem isso no `anim` ninguém
+   mais via a gaiola em cima de quem foi preso, só ele mesmo; pet é o
+   código de 1 letra do bichinho de estimação equipado, ver PET_COD) */
 function onlCodAnim(){
   if (!player) return "parado";
   var vidaPct = onlClamp(Math.round(player.hp / Math.max(1,player.maxHp) * 100),0,100);
@@ -3453,7 +3487,9 @@ function onlCodAnim(){
   return "a-" + player.weapon + "-" + nivelArma + "-" + vidaPct + "-" +
     (player.swingT > 0 ? 1 : 0) + "-" + (player.moving ? 1 : 0) + "-" +
     (player.rollT > 0 ? 1 : 0) + "-" + ((player.castT || 0) > 0 ? 1 : 0) +
-    "-" + Math.round(player.maxHp || 120);
+    "-" + Math.round(player.maxHp || 120) +
+    "-" + Math.ceil(player.prisaoT || 0) +
+    "-" + (PET_COD[player.pet] || "-");
 }
 function onlDecAnim(anim, remoto){
   remoto.arma = remoto.arma || "treino";
@@ -3461,6 +3497,7 @@ function onlDecAnim(anim, remoto){
   remoto.vidaPct = remoto.vidaPct == null ? 100 : remoto.vidaPct;
   remoto.golpe = false; remoto.andando = false;
   remoto.rolando = false; remoto.conjurando = false;
+  remoto.prisaoT = 0; remoto.pet = null;
   if (typeof anim !== "string") return;
   var p = anim.split("-");
   if (p[0] !== "a" || p.length < 8) return;
@@ -3473,6 +3510,10 @@ function onlDecAnim(anim, remoto){
   remoto.conjurando = p[7] === "1";
   if (p[8] !== undefined)
     remoto.vidaMax = onlClamp(Math.round(onlNum(p[8],0)), 0, 100000);
+  if (p[9] !== undefined)
+    remoto.prisaoT = onlClamp(Math.round(onlNum(p[9],0)), 0, 30);
+  if (p[10] !== undefined && PET_COD_REV[p[10]])
+    remoto.pet = PET_COD_REV[p[10]];
 }
 function onlEnviarPresenca(forcar){
   if (!onlConectado || !player) return;
@@ -4629,7 +4670,8 @@ function onlSerializarInimigo(e, idx){
         skin:e.cav.ilusao.skin || "padrao",
         arma:e.cav.ilusao.arma || "treino",
         nivel:e.cav.ilusao.nivel || 1,
-        t:onlR1(Math.max(0, e.cav.ilusao.t || 0)) } : null } : null,
+        t:onlR1(Math.max(0, e.cav.ilusao.t || 0)),
+        controle:!!e.cav.ilusao.controle } : null } : null,
   };
 }
 function onlSerializarServos(){
@@ -4881,10 +4923,27 @@ function onlAplicarSnapshot(msg){
           "não regenera.", "#8fe3ff");
       if (cavAntes.controladoTipo && !e.cav.controladoTipo && !e.dead)
         onlToast("O fantoche caiu ou o controle quebrou, recruta.", "#8fe3ff");
-      if (!cavAntes.ilusao && e.cav.ilusao)
+      if (!cavAntes.ilusao && e.cav.ilusao && !e.cav.ilusao.controle)
         onlToast("ILUSÃO: um " + e.cav.ilusao.nome + " a mais na sala, " +
           "recruta. O falso luta igual a ele — descobre pelo " +
           "comportamento.", "#8fe3ff");
+      if (!cavAntes.ilusao && e.cav.ilusao && e.cav.ilusao.controle)
+        onlToast("ILUSÃO: o Cavaleiro domina " + e.cav.ilusao.nome +
+          ", recruta — ele ataca sozinho quem chegar perto. Bater nele " +
+          "não afeta o Cavaleiro; bater no Cavaleiro ecoa nele.",
+          "#8fe3ff");
+      /* domínio em mim: liga/desliga o travamento local de input pelo
+       * mesmo relógio que o host usa (ver cav.ilusao.t) */
+      if (typeof player !== "undefined" && player){
+        if (e.cav.ilusao && e.cav.ilusao.controle &&
+            e.cav.ilusao.token === onlToken)
+          player.cavDominadoT = Math.max(0, e.cav.ilusao.t || 0);
+        else if (cavAntes.ilusao && cavAntes.ilusao.controle &&
+                 cavAntes.ilusao.token === onlToken)
+          player.cavDominadoT = 0; /* era eu e acabou (ou ele morreu/fugiu) */
+      }
+      cavaleiroDominadoAtual = (e.cav.ilusao && e.cav.ilusao.controle)
+        ? { token:e.cav.ilusao.token, t:e.cav.ilusao.t } : null;
       if (cavAntes.cavalo !== "montado" && e.cav.cavalo === "montado")
         onlToast("Ele montou no cavalo roxo alado, recruta — investida " +
           "vem aí. Bate até derrubar da sela.", "#d9c2ff");
@@ -5330,6 +5389,16 @@ function onlAcaoRemota(msg){
       cavaleiroAplicarVinculoLocal(
         onlClamp(Math.round(onlNum(dados.quantidade, 1)), 1, 9999),
         String(dados.nome || player.name).slice(0, 24), true);
+    onlEnviarPresenca(true);
+    return;
+  }
+  if (msg.acao === "cavaleiroDominioGolpe"){
+    if (dados.cena !== scene || dados.sala !== roomIdx) return;
+    if (dados.alvoToken && dados.alvoToken !== onlToken) return;
+    if (typeof cavaleiroAplicarDominioGolpeLocal === "function")
+      cavaleiroAplicarDominioGolpeLocal(
+        onlClamp(Math.round(onlNum(dados.quantidade, 1)), 1, 9999),
+        String(dados.nome || "Recruta").slice(0, 24));
     onlEnviarPresenca(true);
     return;
   }
@@ -6331,6 +6400,14 @@ function onlDesenharRemoto(r){
       hurt:false, roll:r.rollT > 0 ? 1 - r.rollT/0.32 : 0,
       castT:r.conjurando ? 0.2 : 0
     });
+    if (!r.morto && cavaleiroDominadoAtual &&
+        cavaleiroDominadoAtual.token === r.token &&
+        typeof drawDominado === "function")
+      drawDominado(r.rx, r.ry, 26, cavaleiroDominadoAtual.t);
+    if (!r.morto && (r.prisaoT || 0) > 0 && typeof drawPrisao === "function")
+      drawPrisao(r.rx, r.ry, 26, r.prisaoT);
+    if (!r.morto && r.pet && typeof drawPet === "function")
+      drawPet(r.rx, r.ry, r.pet);
     if (r.morto) ctx.restore();
     ctx.globalAlpha = 1;
   });

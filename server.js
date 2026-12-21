@@ -505,7 +505,7 @@ async function sincronizarConta(key) {
 }
 function resolverConflitoSync(key, conta, remotoDados) {
   const agora = new Date().toISOString();
-  const aviso = 'Teu progresso mudou no servidor do jogo e aqui ao ' +
+  const textoAviso = 'Teu progresso mudou no servidor do jogo e aqui ao ' +
     'mesmo tempo, recruta. Valeu o do servidor do jogo; a cópia daqui ' +
     'ficou guardada no servidor local.';
   db.transaction(() => {
@@ -516,11 +516,11 @@ function resolverConflitoSync(key, conta, remotoDados) {
       progresso: JSON.stringify(remotoDados.perfil), agora });
     stmtSync.salvarLigacao.run({ key,
       token: stmtSync.buscarLigacao.get(key).token,
-      baseHash: remotoDados.hash, aviso, agora });
+      baseHash: remotoDados.hash, aviso: textoAviso, agora });
   })();
   const jogador = typeof jogadores !== 'undefined' ? jogadores.get(key) : null;
-  if (jogador) aviso(jogador, aviso);
-  return { estado: 'conflito', aviso };
+  if (jogador) aviso(jogador, textoAviso);
+  return { estado: 'conflito', aviso: textoAviso };
 }
 /* login local com conta que só existe no global: confere lá, traz tudo */
 async function importarContaDoGlobal(username, password) {

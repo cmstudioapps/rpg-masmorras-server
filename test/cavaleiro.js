@@ -14,8 +14,8 @@ assert(html.includes('puzzle:"placas"') && html.includes('puzzle:"alavanca"') &&
        html.includes('puzzle:"desarmar"'));
 assert(html.includes('{ name:"Pátio do Cavaleiro", foes:["cavaleiro"] }'));
 assert(/dungeon:"cavaleiro",x:1290/.test(html), "portal no lobby");
-assert(html.includes('online.js?v=20261220ae'), "cache-bust ae");
-assert(!html.includes('online.js?v=20261220ac'), "cache-bust subiu");
+assert(html.includes('online.js?v=20261221a'), "cache-bust 20261221a");
+assert(!html.includes('online.js?v=20261220ae'), "cache-bust subiu do ae");
 
 /* escala pela ficha: 46 pancadas boas, derruba em ~6,5 */
 const escala = (somaDano, maiorVida) => ({
@@ -193,3 +193,53 @@ assert(online.includes("__onlPuzzleAlavanca"));
 assert(server.includes("'cavaleiro'"), "destino no servidor");
 console.log("cavaleiro: portal/puzzle/escala/aprendizado/ilusão/cavalo/" +
             "rolagem/levantar-aprendido/prisão/memória/replicação/regeneração/vínculo/invocação OK");
+
+/* PR #2 partes 30-32: bloqueio total, domínio, teto, aviso, pets */
+assert(html.includes("CAVALEIRO_ESQUECE_A_CADA_NIVEIS = 100"));
+assert(html.includes("cavaleiroMagiasLembradas"), "lembra várias magias");
+assert(html.includes("nivelUltimaVisita"));
+assert(html.includes("cavaleiroAtacarControlado") &&
+       html.includes("CAVALEIRO_DOMINIO_GOLPE_FRACAO_VIDA = 0.05") &&
+       html.includes("CAVALEIRO_DOMINIO_GOLPE_INTERVALO = 1.1") &&
+       html.includes("cavaleiroAplicarDominioGolpeLocal"));
+assert(online.includes('acao:"cavaleiroDominioGolpe"') &&
+       online.includes("cavDominadoT"), "domínio replicado");
+assert(html.includes("semEfeito"), "solo: ilusão sem vínculo/domínio");
+/* dominado: 5% da vida máxima a cada 1,1s, piso 1, defesa é afastar */
+for (const vida of [120, 400, 1600]) {
+  const golpe = Math.max(1, Math.round(vida * 0.05));
+  assert(golpe / vida <= 0.051, "golpe dominado é fração da vida");
+  assert(vida / golpe >= 19, "não derruba rápido: dá tempo de afastar");
+}
+assert(html.includes("PLAYER_NIVEL_MAX = 1200") &&
+       html.includes("PLAYER_DMG_MULT_MAX = 800") &&
+       html.includes("PLAYER_SPEED_MAX = 2700") &&
+       html.includes("PLAYER_CRIT_BONUS_MAX = 3"));
+/* tetos acima do recorde real citado (speyci: dmg 677,6, vel 2334,4,
+ * crit 2,8, nível 446 na parte 32) — ninguém legado é rebaixado */
+assert(800 > 677.6 && 2700 > 2334.4 && 3 > 2.8 && 1200 > 446);
+assert(online.includes("nivelMax") && online.includes("dmgMultMax"),
+       "clamp de login usa os tetos novos");
+assert(server.includes("const textoAviso") &&
+       server.includes("aviso(jogador, textoAviso)") &&
+       !server.includes("const aviso ="),
+       "aviso não sombreia a função aviso()");
+assert(html.includes("drawPrisao") && online.includes("prisaoT"),
+       "gaiola visível pra quem olha");
+assert(html.includes("PETS") && html.includes("player.pet"),
+       "bichinhos de estimação");
+assert(html.includes("Bestiário"), "livro bestiário");
+console.log("pr2: bloqueio total/domínio/teto/aviso/gaiola/pets OK");
+/* commit 428b2c7 do PR #2: Forja sem reqOk fantasma e imunidade da
+ * Prisão só contando depois que a jaula abre */
+const trechoForja = html.slice(html.indexOf("function openForge()"),
+                               html.indexOf("function openGrimorio") > 0
+                                 ? html.indexOf("function openGrimorio")
+                                 : html.indexOf("function openForge()") + 8000);
+assert(!trechoForja.includes("reqOk"),
+       "openForge não referencia reqOk sem declarar");
+const iJaula = html.indexOf('if ((e.prisaoT || 0) > 0){');
+const iImune = html.indexOf("e.prisaoImuneT = Math.max(0, (e.prisaoImuneT || 0) - dt);");
+assert(iJaula > 0 && iImune > iJaula,
+       "imunidade da Prisão só conta depois da jaula");
+console.log("pr2-428b: forja sem reqOk / imunidade pós-jaula OK");

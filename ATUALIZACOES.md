@@ -7,6 +7,198 @@ mudança, não só o que foi feito.
 
 ---
 
+## 2026-12-21 (parte 34) — Commit 428b2c7 do PR #2 incorporado
+
+O Claude empurrou um quarto commit no PR #2 às 18:51, depois da
+integração da parte 33, corrigindo 2 bugs apontados pela revisão
+automática do PR. Incorporado na integração: (1) `openForge`
+referenciava `reqOk` sem declarar — ReferenceError ao abrir a Forja
+com qualquer arma não forjada; era cópia indevida do padrão da Mesa
+de Magias e nenhuma arma tem `reqLevel`, então o ramo "Trancada"
+nunca deveria existir ali, removido. (2) Em `aplicarPrisao`/
+`updateEnemy`, `prisaoImuneT` contava junto com `prisaoT` (a jaula),
+então a imunidade pós-liberação já tinha zerado quando a jaula abria
+— recast quase imediato em monstro comum e menos que os 20s
+prometidos pro chefe; a imunidade agora só conta depois que a jaula
+abre de verdade. Garantias novas em `test/cavaleiro.js`. Cache-bust
+segue `20261221a`. Sem deploy: só o repositório foi arrumado, a
+produção continua na leva ae até o Caio mandar subir.
+
+## 2026-12-21 (parte 33) — Integração do PR #2 sobre a leva ae
+
+As partes 30–32 abaixo vieram do PR #2 (branch
+`cavaleiro-dominio-natal-pets`, base `5b5bddb`). A branch tinha sido
+montada sobre os arquivos do notebook já com as levas ab–ae, então o
+diff dela reentregava Cavaleiro/Prisão/rolagem/conta-nova que a main
+(`cf9848e`) já tinha. Integração feita pelo diff líquido
+`cf9848e → PR #2`, descartando: a reentrega das levas ab–ae (já na
+main, duplicaria/conflitaria), a remoção de `test/cavaleiro.js` e
+`test/conta-nova.js` e da linha deles no `package.json` (a branch não
+tinha esses testes; aceitá-la apagaria a cobertura das levas ab–ae) e
+o cache-bust preso em `20261220ae` (subiu pra `20261221a`, senão
+jogador com cache ficava até 4h sem `online.js` novo). Conferido na
+integração: golpe do aliado dominado é 5% da vida máxima da vítima a
+cada 1,1s, alcance 110, piso de 1 de vida (não mata; defesa é
+afastar); tetos de progressão (nível 1200, dano 800, velocidade 2700,
+crítico 3) ficam acima do recorde real citado nas partes 30/32
+(speyci: dano 677,6, velocidade 2334,4, crítico 2,8, nível 446), então
+ninguém legado é rebaixado no login. Testes novos em
+`test/cavaleiro.js` cobrem bloqueio total, domínio, teto, `aviso`
+renomeado, gaiola e pets.
+
+## 2026-12-21 (parte 32) — Bug real de perda de progresso (speyci) + gaiola multiplayer + bichinhos + grimório completo
+
+**Achado grave: conta inteira perdida num bug de sincronização.**
+Caio relatou que a conta `speyci` (a mais forte da base, nível 446,
+4,7M de ouro) "perdeu tudo" sozinha, bem na hora de um restart meu.
+Causa raiz em `resolverConflitoSync` (server.js): `const aviso = '...'`
+(o texto do recado) **sombreava** a função global `function aviso(jogador,
+mensagem)` no mesmo escopo — `aviso(jogador, aviso)` virava "aviso is
+not a function" (o erro que já vinha aparecendo nos logs há tempo).
+O crash era silenciado por um `.catch` em `agendarSync`, então nunca
+derrubava o servidor — mas acontecia **depois** da transação que já
+tinha sobrescrito o progresso local com o do servidor global (que
+estava bem mais fraco), e o jogador nunca via o aviso "teu progresso
+mudou nos dois lados" porque o crash matava a notificação. Corrigido:
+variável renomeada pra `textoAviso`, sem sombrear a função. **Dados
+recuperados**: toda sobrescrita de conflito arquiva o progresso velho
+em `legados` antes de trocar — o nível 446 da speyci (timestamp mais
+recente antes da queda) estava intacto lá. Restaurado na conta ao
+vivo (o estado pós-bug também foi arquivado antes, nada se perdeu dos
+dois lados); `data/rpg.db` só foi escrito nessa única operação,
+cirúrgica, com backup prévio do arquivo inteiro.
+
+**Bug real: gaiola da Prisão só aparecia pra quem tava preso.** O
+protocolo de presença (`anim` em `onlCodAnim`/`onlDecAnim`) nunca
+carregava `prisaoT` — só vida%, arma, golpe, movimento. Quem prendia
+alguém (time ou duelo) nunca via a gaiola na tela do adversário/aliado
+preso, só o próprio preso via nela mesmo. Adicionado `prisaoT` como
+último campo do `anim` (cliente antigo ignora) e `drawPrisao` entrou
+em `onlDesenharRemoto`, igual já tinha pra `drawDominado`.
+
+**Bichinhos de estimação:** slot novo e separado da skin —
+`player.pets`/`player.pet`, catálogo `PETS` com 4 opções (Gatinho,
+Coelho, Dragãozinho, Fantasminha), compra e equipa na Loja de Skins,
+puramente decorativo (sem bônus, sem combate). Código de 1 letra
+entra no `anim` da presença pra outros jogadores também verem o
+bichinho equipado. Mesmo molde de salvar/carregar que as skins, em
+campo próprio pra não forçar "sempre ter um" como skin força.
+
+**Grimório mais completo:** página nova "Como aprender cada magia"
+lista o custo exato de material de cada uma das 10 magias (o que a
+Mesa de Magias já cobra, só que agora documentado), fechando o pedido
+de "biblioteca realmente completa".
+
+**Skins de Natal:** Papai Noel da Masmorra e Duende do Natal, só
+aparecem pra comprar na loja em dezembro (`XMAS_SKINS` + `temaDeNatal()`
+em `openShop`) — quem já comprou veste o ano todo.
+
+Servidor de produção ficou no ar a sessão toda; único restart foi
+logo após a correção do `aviso` (necessária — `server.js` não tem
+hot-reload), já confirmado sem o erro reaparecendo no log.
+
+## 2026-12-21 (parte 31) — Magia aprendida vira bloqueio total + ilusão domina o time + Natal no lobby
+
+Três pedidos do Caio na sequência, todos só cliente.
+
+**Magia aprendida não funciona mais nele:** "Magia que ele aprende não
+deve funcionar mais nele, a menos que o jogador esteja a mais de 100
+do nível que ele esteve da última vez que enfrentou." Antes, magia
+aprendida (parte 30) ainda causava dano reduzido (22-70% a menos,
+escalando com o nível aprendido). Agora `cavaleiroRegistrarGolpe`
+zera o dano de qualquer magia já aprendida — "o jogador pode acertar
+e tudo, mas não tem mais efeito" — e isso é **permanente entre idas**
+via `cavaleiroMemoria.magias`. Única saída: `nivelUltimaVisita` grava
+o nível do jogador na última visita; se a visita seguinte chega com
+nível **100 a mais**, `cavaleiroPreparar` zera a memória de magias
+(`CAVALEIRO_ESQUECE_A_CADA_NIVEIS`) e avisa ("ele esqueceu tuas
+magias"). Arma/longe/servos continuam com o bloqueio gradual de
+sempre — o pedido era só sobre magia.
+
+**Ilusão vira domínio em time:** "o amigo clonado começa a atacar os
+próprios amigos... se não for time, só transforma, sem efeito a
+mais... se o time acertar ele não afeta o boss, mas se acertar o
+boss afeta o amigo clonado... tem que ser intuitivo, muito visual."
+`cavaleiroIniciarIlusao` agora distingue solo de time
+(`cavaleiroCandidatos().length > 1`):
+- **Solo**: só troca a aparência (`cav.ilusao.semEfeito = true`) — o
+  Cavaleiro se disfarça e continua lutando igual, zero efeito extra
+  (antes o vínculo ecoava nele mesmo mesmo sozinho; removido).
+- **Time**: o aliado sorteado fica **dominado** pela duração da
+  ilusão (`player.cavDominadoT`, mesmo gate de `prisaoT`: não anda,
+  não ataca, não conjura, mas pode ser acertado) e golpeia sozinho
+  quem chegar perto (`cavaleiroAtacarControlado`, host calcula por
+  proximidade usando `cavaleiroCandidatos()`, entrega dano pelo mesmo
+  canal um-pra-um que já existia pro vínculo — `__onlCavaleiroDominioGolpe`,
+  espelhando `__onlVinculoIlusao`). Bater no dominado não tem nenhum
+  acoplamento com o boss (comportamento default, nada de especial
+  escrito ali). Bater no Cavaleiro de verdade ecoa nele
+  (`cavaleiroEcoVinculo`, reaproveitado sem mudança de lógica). Acaba
+  a ilusão, acaba o domínio — volta ao normal e para de atacar.
+  Visual pensado pra não confundir ninguém: aura roxa pulsante +
+  partículas + contador "DOMINADO Ns" (`drawDominado`, propositalmente
+  diferente da jaula dourada da Prisão), toast na hora que começa e
+  quando acaba, tanto pra quem foi dominado (tela/flash + aviso
+  específico) quanto pro resto do time (quem é, quanto tempo).
+  Funciona com o dominado sendo o host OU um convidado remoto: o
+  estado viaja pela snapshot do boss já existente
+  (`cav.ilusao.controle`/`token`/`t` em `onlSerializarInimigo`), sem
+  protocolo novo além do golpe em si.
+
+**Tema de Natal no lobby:** árvore de Natal com 3 camadas, enfeites e
+estrela brilhando (`drawArvoreNatal`) + Papai Noel parado do lado
+(`drawPapaiNoel`), num canto vazio do lobby (`XMAS_TREE`/`XMAS_SANTA`,
+perto da Mesa de Magias, sem colidir com nada — decoração pura, sem
+`obs`). Neve leve caindo só na cena do lobby, reaproveitando
+`ambientParticles` (cor branca, cai devagar, não compete visualmente
+com o resto).
+
+Servidor de produção ficou no ar o tempo todo (`node server.js`
+PID 5900 não foi tocado); reinício agendado só depois de fechar
+estas três tarefas, por pedido direto do Caio.
+
+## 2026-12-21 (parte 30) — Cavaleiro aprende várias magias + teto de progressão do jogador
+
+Pedido do Caio: "o cavaleiro parece que só aprende uma magia só do
+usuário" em quem enfrenta ele várias vezes; e separado, colocar teto
+de nível (1200) e definir teto de dano/velocidade com base no jogador
+mais forte da base, sem rebaixar ele.
+
+**Cavaleiro — memória de uma magia só:** `cavaleiroMagiaFavorita()`
+olhava `cavaleiroMemoria.magias` (contagem por magia, acumulada entre
+idas) e devolvia só a **mais usada**, que o Cavaleiro já entrava
+sabendo (nível 2) na próxima visita — todo o resto do histórico era
+descartado. Virou `cavaleiroMagiasLembradas()`: devolve **toda** magia
+com uso suficiente (≥4), cada uma no nível que o uso acumulado já
+renderia em combate (`Math.floor(n/4)`, teto 4 — mesma conta de
+`cavaleiroRegistrarGolpe`). `cavaleiroPreparar` aplica o nível de
+cada uma em `e.cav.aprendido`; o aviso de "ele lembra de ti" lista
+todas (`cav.lembraMagias`), não só uma. Puramente cliente, não toca
+no banco.
+
+**Teto de progressão — por que agora:** inspecionei `data/rpg.db`
+(só leitura) pra achar o jogador mais forte real. É a conta `speyci`:
+nível 360, `dmgMult` 677,6, velocidade 2334,4, `critBonus` 2,8. O
+clamp de login já existente em `onlAplicarSnapshotConta` (desde a
+importação do projeto) tinha teto de `dmgMult` em **50** e velocidade
+em **900** — os DOIS abaixo do que `speyci` já tem salvo. Sem mexer
+em nada, o próximo login dela já ia rebaixar o progresso dela
+("cuidado para não afetar ele" era literalmente sobre isso).
+
+**O que foi feito:** `PLAYER_NIVEL_MAX = 1200` (pedido direto),
+`PLAYER_DMG_MULT_MAX = 800`, `PLAYER_SPEED_MAX = 2700`,
+`PLAYER_CRIT_BONUS_MAX = 3` — folga de ~15-20% acima do recorde real
+de `speyci`, teto novo mas ninguém com progresso legado é rebaixado.
+Constantes nascem em `index.html` (perto de `UPGRADES`) e
+`onlAplicarSnapshotConta` em `online.js` usa as mesmas (com fallback
+numérico se rodar sem o globals, o que hoje não acontece — ordem de
+`<script>` garante isso). `gainXP` para de subir nível e zera XP
+sobrando ao bater o teto; os upgrades que compõem `dmgMult` (Braço
+Forte), velocidade (Botas Leves) e `critBonus` (Olho de Águia) agora
+travam no respectivo teto em vez de multiplicar/somar pra sempre.
+Nada no `data/rpg.db` foi escrito — só leitura pra descobrir o
+recorde.
+
 ## 2026-12-20 (parte 29) — Conta nova nasce nível 1 (fim da herança do aparelho)
 
 Bug reportado pelo Caio: "contas novas por algum motivo estão
