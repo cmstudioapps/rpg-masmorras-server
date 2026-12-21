@@ -4645,7 +4645,6 @@ function onlSerializarInimigo(e, idx){
     cav:e.cav ? {
       jogadores:e.cav.jogadores || 1,
       aprendido:e.cav.aprendido || {},
-      brechaT:onlR1(Math.max(0, e.cav.brechaT || 0)),
       regenPausaT:onlR1(Math.max(0, e.cav.regenPausaT || 0)),
       regenAtiva:!!e.cav.regenAtiva,
       regenPorSegundo:Math.round(e.cav.regenPorSegundo || 0),
@@ -4915,8 +4914,7 @@ function onlAplicarSnapshot(msg){
       var aprendidosAgora = Object.keys(e.cav.aprendido || {});
       if (aprendidosAgora.length > aprendidosAntes)
         onlToast("O Cavaleiro aprendeu teu estilo, recruta — repetir " +
-          "o mesmo golpe entra cada vez menos. Troca de estratégia: " +
-          "brecha de +30% aberta.", "#8fe3ff");
+          "o mesmo golpe entra cada vez menos. Troca de estratégia.", "#8fe3ff");
       if (!cavAntes.invocandoTipo && e.cav.invocandoTipo)
         onlToast("O Cavaleiro invoca um chefe controlado, recruta — " +
           "um por vez, escalado pela ficha. Enquanto comanda, ele " +

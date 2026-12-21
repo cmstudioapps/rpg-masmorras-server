@@ -32,9 +32,11 @@ assert(time.hp > escala(80, 400).hp, "time soma a ficha");
 assert(html.includes("somaDano * 46") && html.includes("maiorVida / 6.5"));
 assert(html.includes("NÃO desescala") || html.includes("não desescala"));
 
-/* aprendizado + brecha + memória persistente por conta */
+/* aprendizado + memória persistente por conta (sem brecha: removida —
+ * Caio achou a janela de +30% de dano uma fraqueza chata) */
 assert(html.includes("cavaleiroRegistrarGolpe"));
-assert(html.includes("cav.brechaT = 8") && html.includes("dmg * 1.3"));
+assert(!html.includes("brechaT") && !html.includes("BRECHA ABERTA"),
+       "brecha de aprendizado removida de vez");
 assert(html.includes("rpg-masmorras-cavaleiro-memoria-v1"));
 assert(online.includes('"rpg-masmorras-cavaleiro-memoria-v1"'),
        "memória sincroniza na conta");
