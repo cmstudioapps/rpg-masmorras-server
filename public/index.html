@@ -6413,11 +6413,152 @@ var editingControls = false;
 var editorSelected = "stick";
 var editorDrag = null;
 var keySettingsOpen = false;
+/* ===== controle de videogame + controle remoto de TV (Caio, 2026-12-21) =====
+ * Detecção automática via Gamepad API (cobre controle USB/Bluetooth E o
+ * "d-pad + OK" que controles remotos de TV (Fire TV, Android TV) expõem
+ * ao navegador como um gamepad simples). Mapeamento fixo (padrão W3C
+ * "standard": A/Cross=0, B/Circle=1, X/Square=2, Y/Triangle=3, L1=4,
+ * R1=5, L2=6, R2=7, Select=8, Start=9, D-pad=12-15):
+ *   A=atacar · B=dash/rolar · X=interagir · Y=poção · L1=magia1 ·
+ *   R1=magia2 · L2=magia3 · R2=levantar servo · Select=mochila · Start=pausa
+ * Analógico esquerdo e D-pad viram movimento (mesmo canal do teclado,
+ * via isActionHeld); analógico direito mira (mesmo canal do mouse,
+ * via padAim). Botão "discreto" (dash/poção/interagir/mochila/pausa)
+ * dispara um KeyboardEvent sintético com o CÓDIGO que o jogador tem
+ * configurado pra aquela ação — reaproveita 100% da lógica já existente
+ * de teclado (pausa, livro, painel, editor de controles etc.), sem
+ * duplicar um sistema de navegação de menu à parte. */
+var padIndex = null;
+var padDeadzone = 0.24;
+var padDigital = { up:false, down:false, left:false, right:false,
+                    attack:false, spell1:false, spell2:false, spell3:false,
+                    servo:false };
+var padStick = { x:0, y:0, magnitude:0 };
+var padAim = { x:0, y:0, magnitude:0 };
+var padBotoesAntes = {};
+var padMenuAntes = { up:false, down:false };
+var PAD_BOTAO_ACAO = { 0:"attack", 1:"dash", 2:"interact", 3:"potion",
+                       4:"spell1", 5:"spell2", 6:"spell3", 7:"servo",
+                       8:"bag", 9:"pause" };
+var PAD_BOTAO_CONTINUO = { 0:"attack", 4:"spell1", 5:"spell2", 6:"spell3", 7:"servo" };
+function padLerEixo(gp, i){ var v = gp.axes[i]; return isFinite(v) ? v : 0; }
+function padBotaoPressionado(gp, i){ var b = gp.buttons[i]; return !!(b && (b.pressed || b.value > 0.5)); }
+function lerGamepad(){
+  if (padIndex == null || !navigator.getGamepads) return;
+  var lista = navigator.getGamepads();
+  var gp = lista ? lista[padIndex] : null;
+  if (!gp || !gp.connected) return;
+  var lx = padLerEixo(gp, 0), ly = padLerEixo(gp, 1);
+  var lm = Math.sqrt(lx*lx + ly*ly);
+  if (lm < padDeadzone){ lx = 0; ly = 0; lm = 0; }
+  var du = padBotaoPressionado(gp, 12), dd = padBotaoPressionado(gp, 13),
+      de = padBotaoPressionado(gp, 14), dr = padBotaoPressionado(gp, 15);
+  padDigital.up = du; padDigital.down = dd; padDigital.left = de; padDigital.right = dr;
+  if (du || dd || de || dr){
+    var dx = (dr?1:0) - (de?1:0), dy = (dd?1:0) - (du?1:0);
+    var dm = Math.sqrt(dx*dx + dy*dy) || 1;
+    lx = dx/dm; ly = dy/dm; lm = 1;
+  }
+  padStick.x = lx; padStick.y = ly; padStick.magnitude = clamp(lm, 0, 1);
+  var rx = padLerEixo(gp, 2), ry = padLerEixo(gp, 3);
+  var rm = Math.sqrt(rx*rx + ry*ry);
+  padAim.x = rx; padAim.y = ry; padAim.magnitude = rm < padDeadzone ? 0 : rm;
+  var emMenu = state !== "playing" && state !== "intro" && state !== "cutscene";
+  for (var i = 0; i < gp.buttons.length; i++){
+    var acao = PAD_BOTAO_ACAO[i];
+    if (!acao) continue;
+    var pressionado = padBotaoPressionado(gp, i);
+    if (PAD_BOTAO_CONTINUO[i]) padDigital[acao] = pressionado;
+    var antes = !!padBotoesAntes[i];
+    if (pressionado !== antes){
+      padBotoesAntes[i] = pressionado;
+      if (emMenu && i === 0){
+        if (pressionado) padMenuConfirmar();
+      } else if (!PAD_BOTAO_CONTINUO[i]){
+        var bind = keyBindings[acao];
+        if (bind) window.dispatchEvent(new KeyboardEvent(
+          pressionado ? "keydown" : "keyup", { code:bind.code, bubbles:true }));
+      }
+    }
+  }
+  /* navegação de menu: D-pad/analógico vira "próximo/anterior" item
+   * focável do painel aberto (loja, forja, grimório, mochila, pausa,
+   * livro) em vez de movimento — o jogo não anda fora de "playing"
+   * mesmo, então reaproveitar o eixo pra navegação é de graça */
+  if (emMenu){
+    var cimaAgora = du || ly < -padDeadzone, baixoAgora = dd || ly > padDeadzone;
+    if (cimaAgora && !padMenuAntes.up) padMenuMover(-1);
+    if (baixoAgora && !padMenuAntes.down) padMenuMover(1);
+    padMenuAntes.up = cimaAgora; padMenuAntes.down = baixoAgora;
+  }
+}
+function padMenuFocaveis(){
+  var raiz = document.getElementById("overlayPanel");
+  if (!raiz || !raiz.offsetParent) return [];
+  return Array.prototype.slice.call(
+    raiz.querySelectorAll("button:not([disabled]), [tabindex]"));
+}
+function padMenuMover(dir){
+  var itens = padMenuFocaveis();
+  if (!itens.length) return;
+  var idx = itens.indexOf(document.activeElement);
+  idx = (idx < 0 ? (dir > 0 ? -1 : 0) : idx) + dir;
+  idx = ((idx % itens.length) + itens.length) % itens.length;
+  itens[idx].focus();
+  SFX.page && SFX.page();
+}
+function padMenuConfirmar(){
+  var ativo = document.activeElement;
+  var raiz = document.getElementById("overlayPanel");
+  if (ativo && raiz && raiz.contains(ativo) && typeof ativo.click === "function"){
+    ativo.click(); return;
+  }
+  var itens = padMenuFocaveis();
+  if (itens.length) itens[0].click();
+}
+function padLimpar(){
+  padDigital = { up:false, down:false, left:false, right:false,
+                 attack:false, spell1:false, spell2:false, spell3:false, servo:false };
+  padStick.x = 0; padStick.y = 0; padStick.magnitude = 0;
+  padAim.x = 0; padAim.y = 0; padAim.magnitude = 0;
+  Object.keys(padBotoesAntes).forEach(function(i){
+    if (padBotoesAntes[i] && !PAD_BOTAO_CONTINUO[i]){
+      var acao = PAD_BOTAO_ACAO[i], bind = acao && keyBindings[acao];
+      if (bind) window.dispatchEvent(new KeyboardEvent("keyup", { code:bind.code, bubbles:true }));
+    }
+  });
+  padBotoesAntes = {};
+  padMenuAntes.up = false; padMenuAntes.down = false;
+}
+window.addEventListener("gamepadconnected", function(e){
+  padIndex = e.gamepad.index;
+  toast("Controle conectado: " + (e.gamepad.id || "genérico") +
+        ". Já dá pra jogar com ele.", "#8fc2ff");
+});
+window.addEventListener("gamepaddisconnected", function(e){
+  if (e.gamepad.index !== padIndex) return;
+  padIndex = null;
+  padLimpar();
+  toast("Controle desconectado, recruta.", "#8fc2ff");
+});
+/* TV conectada (Fire TV, Android TV, Tizen, webOS etc.): detecção só
+ * informativa — o suporte de controle já cobre o d-pad+OK dessas
+ * plataformas por conta do Gamepad API, isso aqui só avisa o jogador. */
+function telaEhTV(){
+  var ua = navigator.userAgent || "";
+  return /SmartTV|Tizen|Web0S|WebOS|HbbTV|GoogleTV|AFT[A-Z]|BRAVIA|AppleTV|CrKey/i.test(ua);
+}
+if (telaEhTV())
+  setTimeout(function(){
+    toast("TV detectada: usa o controle remoto (setas + OK) ou um " +
+          "controle de videogame pra jogar.", "#8fc2ff");
+  }, 1200);
 function clearHeldInputs(){
   heldCodes = {};
   mouse.left = false; mouse.right = false;
   btnHeld.atk = false; btnHeld.spells = [false,false,false];
   joy.active = false; joy.x = 0; joy.y = 0; joy.magnitude = 0; joy.id = null;
+  padLimpar();
   var knobEl = document.getElementById("knob");
   if (knobEl) knobEl.style.transform = "translate(-50%,-50%)";
   document.querySelectorAll(".touch-btn.held").forEach(function(b){ b.classList.remove("held"); });
@@ -6436,6 +6577,7 @@ function isActionHeld(action){
   if (mouse.right && mouseBindings.right === action) return true;
   if (action === "attack" && btnHeld.atk) return true;
   if (action.indexOf("spell") === 0 && btnHeld.spells[Number(action.slice(5)) - 1]) return true;
+  if (padDigital[action]) return true;
   return false;
 }
 function performAction(action){
@@ -6876,11 +7018,14 @@ function moveVector(){
   if (isActionHeld("down")) y += 1;
   var km = Math.sqrt(x*x + y*y);
   if (km > 1){ x/=km; y/=km; km = 1; }
+  if (padStick.magnitude > km && padStick.magnitude > joy.magnitude)
+    return { x:padStick.x, y:padStick.y, magnitude:padStick.magnitude };
   if (joy.active && joy.magnitude > km)
     return { x:joy.x, y:joy.y, magnitude:joy.magnitude };
   return { x:x, y:y, magnitude:km };
 }
 function aimAngle(){
+  if (padAim.magnitude > 0) return Math.atan2(padAim.y, padAim.x);
   if (!touchMode && performance.now()/1000 - mouse.lastMove < 6)
     return Math.atan2(mouse.y - player.y, mouse.x - player.x);
   var best = null, bd = 400;
@@ -6895,6 +7040,9 @@ function aimAngle(){
   return player.face;
 }
 function aimPoint(){
+  if (padAim.magnitude > 0)
+    return { x:clamp(player.x + padAim.x * 220, WALL, WW-WALL),
+             y:clamp(player.y + padAim.y * 220, WALL, WH-WALL) };
   if (!touchMode && performance.now()/1000 - mouse.lastMove < 6)
     return { x:clamp(mouse.x, WALL, WW-WALL), y:clamp(mouse.y, WALL, WH-WALL) };
   var best = null, bd = 460;
@@ -9037,6 +9185,7 @@ var BOOKS = [
     { h:"Bem-vindo à base, recruta", t:"Este manual é curto porque herói bom aprende lutando — mas ninguém precisa morrer por não saber qual botão aperta. Leia, feche o livro e vá testar no lobby: aqui dentro ninguém te ataca." },
     { h:"No computador", t:"<b>{{moveKeys}}</b> anda, e o <b>mouse mira</b>. <b>{{attackKey}}</b> ataca com a arma. As magias dos slots saem direto em <b>{{spell1Key}}</b>, <b>{{spell2Key}}</b> e <b>{{spell3Key}}</b>, sem trocar antes. Perto do cadáver de um monstro, <b>{{servoKey}}</b> levanta ele como servo pro teu lado. <b>{{dashKey}}</b> rola, <b>{{interactKey}}</b> interage, <b>{{potionKey}}</b> bebe poção, <b>{{bagKey}}</b> abre a mochila no lobby, <b>{{pauseKey}}</b> pausa e <b>{{muteKey}}</b> liga/desliga o som. Clique esquerdo faz <b>{{mouseLeft}}</b>; o direito faz <b>{{mouseRight}}</b>. Pra mudar qualquer tecla ou clique: pause → <b>Teclas e mouse</b>." },
     { h:"No celular", t:"O jogo é na <b>horizontal</b>: se o aparelho estiver em pé, ele pede pra virar. Não tem botão de esquerda/direita: o <b>analógico</b> anda pra qualquer direção, devagar perto do centro e correndo na borda. <b>ATACAR</b>, <b>MAGIA 1/2/3</b>, <b>ROLAR</b>, <b>POÇÃO</b> e <b>USAR</b> fazem o resto — e perto do cadáver de um monstro aparece o botão <b>LEVANTAR</b>, que traz o monstro pro teu lado. {{touchSummary}} Pra arrastar cada controle, mudar tamanho e opacidade: pause → <b>Editar controles</b>. O botão de <b>tela cheia</b> fica no HUD e no pause." },
+    { h:"Controle de videogame e TV", t:"Plugou um controle (USB ou Bluetooth)? O jogo <b>detecta sozinho</b> assim que ele manda o primeiro sinal — sem configurar nada, um aviso na tela confirma. Analógico esquerdo anda, <b>direito mira</b>. <b>A</b> ataca, <b>B</b> rola/dash, <b>X</b> interage, <b>Y</b> bebe poção, <b>L1/R1/L2</b> conjuram as magias 1/2/3, <b>R2</b> levanta servo, <b>Select</b> abre a mochila e <b>Start</b> pausa. Em TV (Fire TV, Android TV, Tizen, webOS), o <b>D-pad do controle remoto</b> também anda, e o mesmo esquema vale pros menus: direção navega entre os botões da tela e <b>A</b> confirma — dá pra jogar o jogo inteiro sem mouse nem toque." },
     { h:"Antes de sair", t:"No pause você ajusta <b>música, efeitos e narração</b> separados, edita controles/teclas, revê a abertura e volta ao jogo. Magia <b>não tem cooldown</b>: só custa mana. Se a barra azul não alcança o custo, espera regenerar ou upa a Reserva de Mana na Mesa. E lembra: rolar atravessa golpe de monstro." }
   ]},
   { id:"portais", title:"Os Três Portais", color:"#c0392b", x:560, y:430, pages:[
@@ -9622,6 +9771,7 @@ function ambientParticles(dt){
     });
 }
 function update(dt, realDt){
+  lerGamepad();
   roomTime += dt;
   if (player) player.intimidateT = Math.max(0, (player.intimidateT || 0) - dt);
   if (intimidateFx && state === "playing"){

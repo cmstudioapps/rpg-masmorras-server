@@ -7,6 +7,46 @@ mudança, não só o que foi feito.
 
 ---
 
+## 2026-12-21 (parte 35) — Controle de videogame e TV, com detecção automática
+
+Pedido do Caio: "faz compatibilidade com controles de videogame e TV?
+com detecção automática tbm."
+
+Gamepad API nativa (`navigator.getGamepads`), sem lib nova. Detecção
+é automática de verdade: `gamepadconnected`/`gamepaddisconnected`
+avisam na hora (toast), sem nenhuma opção pra ligar nos ajustes.
+Mapeamento fixo, padrão W3C "standard": analógico esquerdo e D-pad
+andam, analógico direito mira; A ataca, B rola/dash, X interage, Y
+bebe poção, L1/R1/L2 conjuram magia 1/2/3, R2 levanta servo, Select
+abre mochila, Start pausa.
+
+Decisão de implementação: em vez de um sistema de input paralelo,
+botão discreto (dash/poção/interagir/mochila/pausa) dispara um
+`KeyboardEvent` sintético com o **código que o jogador tem configurado**
+pra aquela ação (`keyBindings[acao].code`) — reaproveita 100% da
+lógica de teclado que já existia (pausa, livro, painel, editor de
+controles, tudo) sem duplicar nada, e já respeita rebind de tecla.
+Ação contínua (atacar/magias/servo) e movimento entram pelo mesmo
+canal que teclado/joystick de toque já usavam (`isActionHeld`,
+`moveVector`) — zero branches novos nos sistemas de jogo em si.
+
+Menu por controle: fora de "playing", D-pad/analógico esquerdo vira
+navegação entre os botões focáveis do painel aberto (loja, forja,
+grimório, mochila, pausa, livro — todos no mesmo `#overlayPanel`) e
+o botão A clica o item focado. Cobre loja/forja/grimório sem mouse
+nem toque.
+
+TV (Fire TV, Android TV, Tizen, webOS): o controle remoto dessas
+plataformas já aparece pro navegador como um gamepad simples
+(D-pad + OK), então o mesmo sistema cobre sem código extra —
+`telaEhTV()` só identifica a plataforma pela `userAgent` e mostra um
+aviso.
+
+Testado com gamepad simulado (mock de `navigator.getGamepads`):
+movimento pelo analógico, ação contínua (A/atacar) via `isActionHeld`,
+ação discreta (B/dash) disparando o `KeyboardEvent` sintético certo e
+navegação+confirmação num painel de teste com 3 botões.
+
 ## 2026-12-21 (parte 34) — Commit 428b2c7 do PR #2 incorporado
 
 O Claude empurrou um quarto commit no PR #2 às 18:51, depois da
