@@ -3856,10 +3856,7 @@ function openForge(){
         : owned
           ? '<div class="upgrade-line"><b>Nível máximo.</b> Aura permanente com ela equipada.</div>'
           : costHTML(base.cost) +
-            (reqOk
-              ? '<div class="desc"><b>' + missingText(base.cost) + '</b> ' + whereDrops(base.cost) + "</div>"
-              : '<div class="desc"><b>Trancada: exige nível maior que 200 (201+). Tu é nível ' +
-                player.level + ' — volta quando for lenda.</b></div>')) +
+            '<div class="desc"><b>' + missingText(base.cost) + '</b> ' + whereDrops(base.cost) + "</div>") +
       '<div class="spell-actions">' +
       (equipped
         ? '<button disabled>Equipada</button>'
@@ -10943,10 +10940,13 @@ function updateEnemy(e, dt){
   }
   if (e.type === "demonio") reiAtualizarAvaliacao(e, dt);
   if (e.type === "cavaleiro") cavaleiroAtualizarRegen(e, dt);
-  e.prisaoImuneT = Math.max(0, (e.prisaoImuneT || 0) - dt);
   if ((e.prisaoT || 0) > 0){
     /* preso na jaula: não anda, não ataca, não conjura — mas pode
-     * ser acertado (hurtEnemy continua valendo) */
+     * ser acertado (hurtEnemy continua valendo). Imunidade só conta
+     * DEPOIS que a jaula abrir (ver else abaixo) — contar junto com
+     * a prisão fazia a imunidade acabar ainda preso, deixando recast
+     * imediato pra monstro comum e menos que os 20s prometidos pro
+     * chefe (Caio, 2026-12-21). */
     if (e.state === "grabWindup" || e.state === "grabLunge" ||
         e.state === "qteWindup") e.state = "chase";
     e.prisaoT -= dt;
@@ -10957,6 +10957,7 @@ function updateEnemy(e, dt){
         size:rand(2,3.6), color:"#ffd23e", grav:0, glow:true });
     collideWorld(e); return;
   }
+  e.prisaoImuneT = Math.max(0, (e.prisaoImuneT || 0) - dt);
   if (e.freezeT > 0){
     if (e.state === "grabWindup" || e.state === "grabLunge" || e.state === "qteWindup") e.state = "chase";
     e.freezeT -= dt; return;
