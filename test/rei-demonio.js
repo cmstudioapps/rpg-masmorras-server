@@ -13,8 +13,8 @@ const online = fs.readFileSync(path.join(__dirname, '..', 'public', 'online.js')
 const server = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
 
 /* estrutura: portal no lobby, masmorra com 2 salas + trono */
-assert(/dungeon:"demonio",x:1160/.test(html), 'portal do Rei Demônio no lobby');
-const dung = html.match(/demonio: \{\s+name:"Salão do Rei Demônio"[\s\S]*?\n  \}\n\};/);
+assert(/dungeon:"demonio",x:1010/.test(html), 'portal do Rei Demônio no lobby');
+const dung = html.match(/demonio: \{\s+name:"Salão do Rei Demônio"[\s\S]*?\n  \},/);
 assert(!!dung, 'masmorra demonio definida');
 assert((dung[0].match(/\{ name:/g) || []).length === 3,
   'exatamente 2 salas antes do boss (3 no total)');

@@ -7,6 +7,127 @@ mudança, não só o que foi feito.
 
 ---
 
+## 2026-12-20 (parte 26) — Cavaleiro das Trevas: o boss que escala pela ficha e aprende
+
+Pedido do Caio: um boss **sempre difícil, nunca impossível**, em qualquer
+nível. A ideia aprovada: ele não escala pelo nível, escala pela **ficha de
+quem entrou** — e aprende o estilo de luta. Implementado pelo Muse a
+partir do HEAD `5b5bddb` (limite do Claude na noite de 20/12). Cache-bust
+do `online.js` subiu pra `20261220ab` (estava preso no `aa` desde a parte
+24, com jogador podendo ficar 4h com o arquivo velho).
+
+### Fortaleza do Cavaleiro: puzzle coop, zero monstro de sala
+
+Quinto portal no lobby (portais reespaçados pra caber seis: arena 170,
+dragão 450, noite 730, demônio 1010, cavaleiro 1290, biblioteca 1570),
+sem trava de nível, **nunca direto no boss**: três salas de armadilha +
+puzzle coop antes do pátio dele.
+
+- **Pátio das Duas Placas**: duas placas longe uma da outra precisam estar
+  pressionadas juntas por 1,2s (espinhos no meio). Solo possível: placa
+  segura **6s** depois de pisar, dá pra correr pra outra; servo em cima
+  também pesa.
+- **Corredor da Alavanca**: duas alavancas em pontas opostas, puxadas
+  dentro de uma janela de **10s** (solo corre, time combina).
+- **Sala das Lâminas**: três runas, ficar em cima 2,5s desarma cada uma,
+  espinhos ativos até desarmar tudo (solo uma a uma, time em paralelo).
+
+Porta só abre com o mecanismo resolvido; objetivo da sala mostra o puzzle
+em PT-BR direto, com contagem. Estado do puzzle vai no snapshot pro
+convidado, e convidado puxando alavanca manda `acao:"puzzle"` pro host
+aplicar (ver PROTOCOLO.md).
+
+### Escala pela ficha, não pelo nível
+
+Na hora que ele nasce, lê a ficha de quem tá na luta
+(`window.__onlJogadoresNaLuta`, a mesma fonte do Avaliar do Rei):
+**vida = soma do dano de todos × 46** (aguenta ~46 pancadas boas) e
+**dano = maior vida máxima ÷ 6,5** (derruba em ~6–7 golpes), mínimo 9.
+Nível 20 ou 150, a luta dura o mesmo tanto de pancadas — quem decide é
+execução. Em **time soma a ficha de todos**; se alguém cair no meio, ele
+**não desescala**. A barra dele mostra por quantos jogadores escalou.
+XP/ouro acompanham a soma do dano. Medido no E2E: solo (ficha dano 134,
+vida 400) → vida 6.164, dano 62; time de 2 com a mesma ficha → vida
+12.466.
+
+### Ele aprende teu estilo — e aprender abre brecha
+
+Contador de estilo por jogador durante a luta:
+
+- mesma **magia** repetida (a cada 4 acertos): ele aprende a bloquear,
+  cada repetição entra menos, teto de 70% de redução — nunca zera;
+- **arma** repetida (14 acertos): bloqueia igual;
+- bater de **longe** (5 acertos a >330px): aprende a encurtar, avançando
+  em disparada quando o alvo tá a >430px;
+- cercado de **servos** (6 acertos de servo): aprende a limpar área com
+  varredura girando a espada (dano ×1,5 em servo).
+
+Aprender uma coisa **abre brecha de 8s**: +30% de dano vindo do resto.
+Trocar de estratégia é o caminho — repetir o mesmo golpe é o que ele quer.
+Anúncio em floater/toast e status dentro da barra do chefe; convidado vê
+aprendizado/ilusão/cavalo pelo snapshot (`cav` no inimigo), com toast
+próprio. Dano do convidado agora leva `dados.magia` pra o host registrar
+o aprendizado por jogador.
+
+**Memória entre visitas**: contadores persistem por conta
+(`rpg-masmorras-cavaleiro-memoria-v1`, sincroniza no perfil igual ao
+restante do progresso, sem tocar em nada mais). Magia favorita (≥4 usos
+acumulados) já entra aprendida no nível 2 na próxima ida; longe/servos
+também pré-aprendem. Visitas e vitórias contam.
+
+### Ilusão e o cavalo roxo alado
+
+Depois de 8s de luta (recarga 26s), ele **some por 0,9s e volta vestido
+de um dos jogadores** — mesmo nome, mesma skin, mesma arma, placa igual à
+de um remoto — por 12s. Um dos dois é falso; descobre pelo comportamento.
+Solo, vira cópia do próprio jogador. Em time, escolhe quem imitar entre
+quem tá na luta (skin/arma dos remotos agora viajam na presença de luta).
+
+Pressionado (vida <55%, de novo <25%), **chama o cavalo roxo alado** de
+aura brilhante, que chega voando e ele monta: velocidade ×1,85 e
+**investida telegrafada** a 860px/s atravessando o pátio (dano ×1,15).
+Apanhar montado até somar 16% da vida máxima **derruba ele da sela**:
+caído, toma dano extra enquanto levanta, depois volta ao mano a mano.
+O roxo aqui é do cavalo (assinatura pedida pelo Caio), não cor de UI.
+
+### Indomável
+
+Único boss que o **Levantar Servo não recruta**: tentar levantar o corpo
+dissolve ele em névoa com a frase "Eu não sirvo a ninguém", **sem cobrar
+mana**. Cadáver leva `indomavel` também no snapshot, então vale pro
+convidado igual. Drop: ferro + Fragmento de Alma, ouro/XP na medida da
+ficha do time.
+
+### Visual, livro e replicação
+
+Armadura negra fosca gasta, elmo fechado com fenda estreita e olhos frios
+brilhando, capa rasgada, espada longa (referência gerada e aprovada pelo
+Caio). Fortaleza fria azul-acinzentada: janelas estreitas de luz fria,
+estandartes rasgados sem brasão, marcas de espada na parede, tochas de
+chama fria — cada masmorra é um lugar, não um filtro (DESIGN.md). Tema
+musical próprio (74 bpm). Livro novo na biblioteca, **"O Cavaleiro que
+Aprende"** (5 páginas: puzzle, escala, aprendizado/brecha, ilusão/cavalo,
+indomável); contador de livros do portal virou `BOOKS.length`.
+Servidor aceita destino `cavaleiro`; cena entra em
+`ONL_DESTINO_POR_CENA`/`onlEhMasmorra`, então time e sala desta rede
+replicam igual às outras masmorras.
+
+### Testes
+
+`test/cavaleiro.js` novo (portal/puzzle/escala simulada em 4 fichas/
+aprendizado/ilusão/cavalo/indomável/memória/replicação) entrou no
+`npm test` — **suíte inteira verde, exit 0**. `test/rei-demonio.js`
+ajustado pro portal do Rei em x:1010 e pro bloco da masmorra que não é
+mais o último do arquivo. E2E dois jogadores (Playwright, servidor local
+descartável): solo resolve os 3 puzzles, escala solo/time medida,
+aprendizado + brecha + memória, ilusão cópia, cavalo monta/derruba,
+indomável sem custo, coop nas placas com snapshot pro convidado, host
+aprendendo a magia da convidada, mobile 915×412 sem corte — tudo verde.
+Ressalva honesta: balanceamento fino (46 pancadas, limiares de
+aprendizado, investida) só playtest de verdade confirma.
+
+---
+
 ## 2026-12-20 (parte 25) — Rei Demônio sem teto de nível + conserto no aviso do convidado
 
 ### Avaliar: aviso do convidado ficou mudo depois do redesenho (parte 24)

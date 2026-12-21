@@ -170,7 +170,7 @@ membro entrando/saindo de instância).
 ### Portal e instância
 
 ```json
-{ "type": "portal", "destino": "gladiador" }   // gladiador | dragao | furia | demonio | biblioteca
+{ "type": "portal", "destino": "gladiador" }   // gladiador | dragao | furia | demonio | cavaleiro | biblioteca
 { "type": "sairInstancia" }                    // volta pro lobby
 ```
 
@@ -195,6 +195,11 @@ Rei Demônio (evolução por entrada): `entrouInstancia` de destino
 um passinho (teto 30, guardado no banco do servidor). `membroEntrou`
 na mesma ida carrega o `reiNivel` atualizado, pra quem entrou primeiro
 ficar sabendo do nível final quando o time termina de entrar. No
+snapshot, o Cavaleiro das Trevas leva `cav` (jogadores da escala,
+aprendido, brechaT, cavalo, ilusao nome/skin/arma/nivel/t) e o
+snapshot leva `dados.puzzle` (tipo/resolvido/placas/alavancas/runas);
+convidado puxando alavanca manda `acao:"puzzle"` pro host aplicar;
+intenção de dano leva `dados.magia` pro aprendizado por jogador.
 snapshot, o inimigo Rei leva `reiNivel`, `dmg`, `avaliacaoUsos`,
 `avaliacaoLiberados`, `pressaoNivel` e `avaliacao`
 (`{ fase: "avaliando"|"bonus", t, alvoNome, alvoNivel, uso, criterio:
@@ -204,7 +209,7 @@ avaliado, absorve antes da vida e some na expiração; Avaliar tem até
 3 usos por luta: o 1º cedo, o 2º e o 3º liberados sob pressão — vida
 cruzando 70%/40% ou perdendo 10% da vida em 12s — e o 2º uso sempre
 escolhe o jogador mais forte do time, maior nível) e os
-cadáveres levam `reiNivel`; a rajada de vento do Rei vai como
+cadáveres levam `reiNivel`/`indomavel`; a rajada de vento do Rei vai como
 `acao:"rajadaRei"` com `dados { cena, sala, x, y, r }` (cada convidado
 empurra o próprio corpo) e o efeito `vento` entra nos efeitos do
 snapshot. Intenção de dano (`dano`) marca `dados.deServo` quando o

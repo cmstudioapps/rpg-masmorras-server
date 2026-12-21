@@ -426,7 +426,7 @@ var ONL_CHAVES_PROGRESSO = [
   "rpg-masmorras-progressao-v1", "rpg-masmorras-servos-v1",
   "rpg-masmorras-ordens-exercito-v1", "rpg-masmorras-servos-caidos-v1",
   "rpg-masmorras-livros-lidos", "rpg-masmorras-abertura-vista",
-  "rpg-masmorras-esquadrao-v1"
+  "rpg-masmorras-esquadrao-v1", "rpg-masmorras-cavaleiro-memoria-v1"
 ];
 /* preferências do aparelho: salvam na conta, mas só semeiam se o aparelho
    ainda não tem as suas (layout de toque de celular não vai pro PC) */
@@ -437,9 +437,11 @@ var ONL_CHAVES_APARELHO = [
 ];
 var ONL_DESTINO_POR_CENA = { arena:"gladiador", dragao:"dragao",
                              noite:"furia", demonio:"demonio",
+                             cavaleiro:"cavaleiro",
                              biblioteca:"biblioteca" };
 var ONL_CENA_POR_DESTINO = { gladiador:"arena", dragao:"dragao",
                              furia:"noite", demonio:"demonio",
+                             cavaleiro:"cavaleiro",
                              biblioteca:"biblioteca" };
 
 function onlAgora(){ return Date.now(); }
@@ -448,7 +450,7 @@ function onlNum(v, padrao){ v = Number(v); return isFinite(v) ? v : padrao; }
 function onlR1(v){ return Math.round(v*10)/10; }
 function onlEsc(s){ return String(s == null ? "" : s).replace(/[&<>"]/g, function(c){
   return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]; }); }
-function onlEhMasmorra(){ return scene==="arena"||scene==="dragao"||scene==="noite"||scene==="demonio"; }
+function onlEhMasmorra(){ return scene==="arena"||scene==="dragao"||scene==="noite"||scene==="demonio"||scene==="cavaleiro"; }
 function onlAmbiente(){
   if (scene === "lobby") return "lobby";
   if (scene === "biblioteca") return "biblioteca";
@@ -531,7 +533,10 @@ window.__onlJogadoresNaLuta = function(){
                  vidaMax:player ? Math.round(player.maxHp || 120) : 120,
                  dano:(player && typeof weapon === "function")
                    ? Math.round(weapon().dmg * (player.dmgMult || 1)) : 20,
-                 velocidade:player ? Math.round(player.speed || 242) : 242 }];
+                 velocidade:player ? Math.round(player.speed || 242) : 242,
+                 skin:player ? player.skin : "padrao",
+                 arma:player ? player.weapon : "treino",
+                 x:player ? player.x : 0, y:player ? player.y : 0 }];
   if (onlInstancia)
     Object.keys(onlRemotos).forEach(function(token){
       var r = onlRemotos[token];
@@ -543,9 +548,26 @@ window.__onlJogadoresNaLuta = function(){
                      vidaMax:r.vidaMax ||
                        Math.round(120 + 8 * Math.max(0, (r.nivel || 1) - 1)),
                      dano:Math.round(20 + 3 * Math.max(0, (r.nivel || 1) - 1)),
-                     velocidade:242 });
+                     velocidade:242, skin:r.skin || "padrao",
+                     arma:r.arma || "treino", x:r.tx, y:r.ty });
     });
   return lista;
+};
+window.__onlPosicoesNaSala = function(){
+  var lista = [];
+  if (!onlInstancia) return lista;
+  Object.keys(onlRemotos).forEach(function(token){
+    var r = onlRemotos[token];
+    if (r.instanciaId === onlInstancia.id && !r.morto)
+      lista.push({ x:r.tx, y:r.ty, r:20 });
+  });
+  return lista;
+};
+window.__onlPuzzleAlavanca = function(idx){
+  if (!onlConvidadoAtivo()) return false; /* host/solo resolve local */
+  onlEnviar({ type:"acao", acao:"puzzle",
+    dados:{ cena:scene, sala:roomIdx, alavanca:idx } });
+  return true;
 };
 window.__onlRajadaRei = function(e, raio){
   if (!onlHostAtivo()) return;
@@ -3156,6 +3178,7 @@ function onlReaplicarChavesSemeadas(){
     });
   var caidos = ler("rpg-masmorras-servos-caidos-v1");
   if (Array.isArray(caidos)) fallenServants = caidos.slice(0,60);
+  if (typeof cavaleiroLerMemoria === "function") cavaleiroLerMemoria();
   var livros = ler("rpg-masmorras-livros-lidos");
   if (Array.isArray(livros)){
     booksRead = {};
@@ -3264,7 +3287,7 @@ function onlAplicarSnapshotConta(){
   player.speed = onlClamp(onlNum(s.speed,242),80,900);
   player.critBonus = onlClamp(onlNum(s.critBonus,0),0,0.9);
   player.dmgMult = onlClamp(onlNum(s.dmgMult,1),0.2,50);
-  bossKills = { arena:0, dragao:0, noite:0, demonio:0 };
+  bossKills = { arena:0, dragao:0, noite:0, demonio:0, cavaleiro:0 };
   if (s.bossKills && typeof s.bossKills === "object")
     Object.keys(bossKills).forEach(function(id){
       bossKills[id] = Math.max(0, Math.round(onlNum(s.bossKills[id],0)));
@@ -4551,6 +4574,17 @@ function onlSerializarInimigo(e, idx){
        * 2026-12-20) — não é mais medir+escudo temporário */
       ganhoHp:e.avaliacao.ganhoHp || 0, ganhoDmg:e.avaliacao.ganhoDmg || 0,
       ganhoVel:e.avaliacao.ganhoVel || 0 } : null,
+    cav:e.cav ? {
+      jogadores:e.cav.jogadores || 1,
+      aprendido:e.cav.aprendido || {},
+      brechaT:onlR1(Math.max(0, e.cav.brechaT || 0)),
+      cavalo:e.cav.cavalo || "",
+      ilusao:e.cav.ilusao ? {
+        nome:String(e.cav.ilusao.nome || "").slice(0, 24),
+        skin:e.cav.ilusao.skin || "padrao",
+        arma:e.cav.ilusao.arma || "treino",
+        nivel:e.cav.ilusao.nivel || 1,
+        t:onlR1(Math.max(0, e.cav.ilusao.t || 0)) } : null } : null,
   };
 }
 function onlSerializarServos(){
@@ -4594,6 +4628,16 @@ function onlEnviarSnapshot(){
                  dmg:Math.round(p.dmg || 10) };
       }),
       servos:onlSerializarServos(),
+      puzzle:(typeof puzzleSala !== "undefined" && puzzleSala) ? {
+        tipo:puzzleSala.tipo, resolvido:!!puzzleSala.resolvido,
+        progresso:onlR1(puzzleSala.progresso || 0),
+        placas:(puzzleSala.placas || []).map(function(pl){
+          return onlR1(Math.max(0, pl.pressT || 0)); }),
+        alavancas:(puzzleSala.alavancas || []).map(function(al){
+          return onlR1(Math.max(0, al.pressT || 0)); }),
+        runas:(puzzleSala.runas || []).map(function(rn){
+          return { prog:onlR1(rn.prog || 0), off:!!rn.off }; })
+      } : null,
       /* telegrafes e arcos do chefe: convidado vê onde vai explodir
        * (chuva infernal, erupção, salto e combo do Rei Demônio) */
       efeitos:(typeof effects !== "undefined" ? effects : [])
@@ -4618,6 +4662,7 @@ function onlEnviarSnapshot(){
       return { type:c.type, x:onlR1(c.x), y:onlR1(c.y), r:c.r,
                boss:!!c.boss, face:Math.round((c.face||0)*1000)/1000,
                reiNivel:c.reiNivel || 0,
+               indomavel:!!c.indomavel,
                t:onlR1(c.t || 30) };
     });
   }
@@ -4669,7 +4714,8 @@ function onlNovoInimigoRemoto(s){
     avaliacao:s.avaliacao || null, dmgBase:s.dmg || base.dmg,
     avaliacaoUsos:s.avaliacaoUsos || 0,
     avaliacaoLiberados:s.avaliacaoLiberados || 1,
-    pressaoNivel:s.pressaoNivel || 0
+    pressaoNivel:s.pressaoNivel || 0,
+    cav:s.cav || null
   };
 }
 function onlAplicarSnapshot(msg){
@@ -4768,12 +4814,52 @@ function onlAplicarSnapshot(msg){
         onlToast("A aura do Rei apagou, recruta — o ganho dele fica.",
           "#e8f4ff");
     }
+    if (e.type === "cavaleiro" && s.cav){
+      var cavAntes = e.cav || {};
+      var aprendidosAntes = Object.keys(cavAntes.aprendido || {}).length;
+      e.cav = Object.assign({}, cavAntes, s.cav);
+      var aprendidosAgora = Object.keys(e.cav.aprendido || {});
+      if (aprendidosAgora.length > aprendidosAntes)
+        onlToast("O Cavaleiro aprendeu teu estilo, recruta — repetir " +
+          "o mesmo golpe entra cada vez menos. Troca de estratégia: " +
+          "brecha de +30% aberta.", "#8fe3ff");
+      if (!cavAntes.ilusao && e.cav.ilusao)
+        onlToast("ILUSÃO: um " + e.cav.ilusao.nome + " a mais na sala, " +
+          "recruta. O falso luta igual a ele — descobre pelo " +
+          "comportamento.", "#8fe3ff");
+      if (cavAntes.cavalo !== "montado" && e.cav.cavalo === "montado")
+        onlToast("Ele montou no cavalo roxo alado, recruta — investida " +
+          "vem aí. Bate até derrubar da sela.", "#d9c2ff");
+      if (cavAntes.cavalo === "montado" && !e.cav.cavalo && !e.dead)
+        onlToast("Derrubado da sela! Janela aberta, recruta.", "#ffd23e");
+    }
     if (estavaVivo && e.dead) onlCelebrarMorteRemota(idx, e);
   });
   if (enemies.length > lista.length) enemies.length = lista.length;
   bossRef = null;
   enemies.forEach(function(e){ if (e.boss) bossRef = e; });
   doorOpen = !!dados.porta;
+  if (dados.puzzle && typeof puzzleSala !== "undefined" && puzzleSala &&
+      dados.puzzle.tipo === puzzleSala.tipo){
+    puzzleSala.resolvido = !!dados.puzzle.resolvido;
+    puzzleSala.progresso = dados.puzzle.progresso || 0;
+    (dados.puzzle.placas || []).forEach(function(v, i){
+      if (puzzleSala.placas && puzzleSala.placas[i])
+        puzzleSala.placas[i].pressT = v;
+    });
+    (dados.puzzle.alavancas || []).forEach(function(v, i){
+      if (puzzleSala.alavancas && puzzleSala.alavancas[i])
+        puzzleSala.alavancas[i].pressT = v;
+    });
+    (dados.puzzle.runas || []).forEach(function(v, i){
+      if (puzzleSala.runas && puzzleSala.runas[i]){
+        puzzleSala.runas[i].prog = v.prog || 0;
+        puzzleSala.runas[i].off = !!v.off;
+      }
+    });
+    if (puzzleSala.resolvido) hazards = [];
+    if (typeof updateObjective === "function") updateObjective();
+  }
   /* baú: loot de cada um — o host abrir não rouba o meu, e o meu
      abrir não some quando o snapshot volta */
   var chaveBau = dados.cena + ":" + dados.sala;
@@ -4812,6 +4898,7 @@ function onlAplicarSnapshot(msg){
     }).map(function(c){
       return { type:c.type, x:c.x, y:c.y, r:c.r, boss:!!c.boss,
                reiNivel:c.reiNivel || undefined,
+               indomavel:!!c.indomavel,
                t:c.t || 30, face:c.face || 0 };
     });
     corpses = permanentes.concat(remotos);
@@ -4952,11 +5039,16 @@ function onlDanoRemoto(msg){
       player.x = dados.x; player.y = dados.y;
     }
     window.__reiAtacante = dados.deServo ? null
-      : { token:msg.de || "convidado", nome:msg.nome || "Recruta" };
+      : { token:msg.de || "convidado", nome:msg.nome || "Recruta",
+          x:isFinite(dados.x) ? dados.x : null,
+          y:isFinite(dados.y) ? dados.y : null };
+    window.__ultimaMagiaRemota =
+      (dados.magia && SPELLS[dados.magia]) ? dados.magia : null;
     try{
       origHurtEnemy(e, Math.max(1, Math.round(onlNum(msg.quantidade,1))),
         onlNum(dados.dir, 0), !!dados.crit, arma);
-    } finally { player.x = px; player.y = py; window.__reiAtacante = null; }
+    } finally { player.x = px; player.y = py; window.__reiAtacante = null;
+                window.__ultimaMagiaRemota = null; }
     onlEnviarSnapshot();
     return;
   }
@@ -5120,6 +5212,14 @@ function onlAcaoRemota(msg){
   }
   if (msg.acao === "visual"){
     onlReceberVisuais(dados);
+    return;
+  }
+  if (msg.acao === "puzzle"){
+    if (onlHostAtivo() && dados.cena === scene && dados.sala === roomIdx &&
+        typeof puzzlePuxarAlavanca === "function"){
+      puzzlePuxarAlavanca(Math.round(onlNum(dados.alavanca, -1)));
+      onlEnviarSnapshot();
+    }
     return;
   }
   if (msg.acao === "rajadaRei"){
@@ -5364,6 +5464,7 @@ hurtEnemy = function(e, dmg, dir, crit, w){
                 servants.indexOf(window.__ultimoAtacanteServo) >= 0),
               x:onlR1(player.x), y:onlR1(player.y),
               cena:scene, sala:roomIdx,
+              magia:(typeof window !== "undefined" && window.__ultimaMagia) || null,
               arma:w ? { burn:w.burn || 0, bleed:w.bleed || 0,
                          stun:w.stun || 0, color:w.color,
                          level:w.level || 1 } : null } });
