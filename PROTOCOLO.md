@@ -196,7 +196,17 @@ um passinho (teto 30, guardado no banco do servidor). `membroEntrou`
 na mesma ida carrega o `reiNivel` atualizado, pra quem entrou primeiro
 ficar sabendo do nível final quando o time termina de entrar. No
 snapshot, o Cavaleiro das Trevas leva `cav` (jogadores da escala,
-aprendido, brechaT, cavalo, ilusao nome/skin/arma/nivel/t) e o
+aprendido, brechaT, regeneração — `regenPausaT`, `regenAtiva`,
+`regenPorSegundo`, `regenUltimo`, `regenPulso` pro número verde do
+convidado — vínculo da ilusão (`vinculoUltimo`, `vinculoPulso`,
+`vinculoAlvoNome`, `vinculoAlvoToken`; ilusao leva `token`/`vidaMax`
+do clonado) e o eco em si vai como `acao:"vinculoIlusao"` do host pro
+clonado aplicar com piso de 1; invocação de chefe controlado leva
+`invocacoes`, `invocandoTipo`, `controladoTipo`, `controladoT`,
+`controladoAlvoNome`, e o inimigo fantoche leva `controlado`/
+`controladoNome` — barra do chefe continua sendo a do Cavaleiro,
+morte/drop do fantoche vão com `boss:false` — cavalo, ilusao
+nome/skin/arma/nivel/t) e o
 snapshot leva `dados.puzzle` (tipo/resolvido/placas/alavancas/runas);
 convidado puxando alavanca manda `acao:"puzzle"` pro host aplicar;
 intenção de dano leva `dados.magia` pro aprendizado por jogador.

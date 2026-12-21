@@ -112,6 +112,8 @@
   .bossbar .fill{height:100%;width:100%;background:linear-gradient(180deg,#ff9d5c,#c0392b 55%,#7c1408);transition:width .2s ease}
   .bossbar .track{position:relative}
   .bossbar .shieldfill{position:absolute;top:0;right:0;height:100%;width:0;background:repeating-linear-gradient(115deg,rgba(255,233,168,.95) 0 7px,rgba(255,176,58,.95) 7px 14px);box-shadow:-2px 0 0 #fff3d6;transition:width .2s ease}
+  .bossbar .shieldfill.regenfill{right:auto;background:repeating-linear-gradient(115deg,rgba(183,240,160,.98) 0 6px,rgba(46,160,67,.98) 6px 12px);box-shadow:0 0 8px rgba(126,231,135,.9),-2px 0 0 #d8ffd0;transition:left .2s ease,width .2s ease}
+  .bossbar .fill.regenerando{box-shadow:inset 0 0 0 2px rgba(126,231,135,.55)}
   .bossbar .bstatus{display:none;margin-top:4px;font-weight:800;font-size:clamp(11px,2vw,14px);color:#ffe9a8;text-shadow:0 2px 6px #000,0 0 12px rgba(255,90,46,.65)}
   .bossbar .bstatus.show{display:block}
   .splash{position:absolute;inset:0;display:grid;place-items:center;pointer-events:none;z-index:4;opacity:0;transition:opacity .45s ease}
@@ -6128,7 +6130,7 @@ function randomDropWeapon(){
 }
 function dropSpecialLoot(e){
   var elite = ["bruto","golem","pantera","cultista","espectro","guarda","arauto"].indexOf(e.type) >= 0;
-  if (e.boss){
+  if (e.boss && !e.controlado){
     dropItem("scroll", e.x, e.y, { spell:randomUnknownSpell() });
     dropItem("weapon", e.x, e.y, { weapon:randomDropWeapon() });
     dropItem("upgrade", e.x, e.y, { up:irand(0, UPGRADES.length - 1) });
@@ -6831,6 +6833,18 @@ function castSpell(){
   if (id === "servo"){
     corpse = nearestCorpse(servoCastRange());
     if (!corpse){ castFail("Nenhum cadáver por perto! Chega junto do corpo.", "#d9c2ff"); return; }
+    if (corpse.controlado){
+      corpses = corpses.filter(function(c){ return c !== corpse; });
+      burst(corpse.x, corpse.y, "#2c313d", 40, 230);
+      soulParticles(corpse.x, corpse.y + 8, "#8fe3ff", 34);
+      ringFx(corpse.x, corpse.y, 130, "#8fe3ff", 0.7);
+      floater(corpse.x, corpse.y - 64, "Fantoche sem fios…", "#8fe3ff", 21);
+      toast("Era só um fantoche controlado pelo Cavaleiro, recruta: " +
+            "Levantar Servo não recruta ele. Dissolveu em névoa — e " +
+            "nada foi cobrado.", "#8fe3ff");
+      SFX.roar();
+      return;
+    }
     if (corpse.indomavel || corpse.type === "cavaleiro"){
       /* indomável: sem custo, ele se desfaz em névoa */
       corpses = corpses.filter(function(c){ return c !== corpse; });
@@ -7123,6 +7137,19 @@ function hurtEnemy(e, dmg, dir, crit, w){
           e.cav.cavalo === "montado") cavaleiroDerrubar(e); }, 30);
     }
   }
+  if (e.type === "cavaleiro" && dmg >= e.maxHp * CAVALEIRO_GOLPE_FORTE_PCT)
+    cavaleiroPausarRegen(e, CAVALEIRO_REGEN_PAUSA_SEG);
+  if (e.type === "cavaleiro"){
+    var autorUltimo = (typeof window !== "undefined" && window.__reiAtacante) || null;
+    if (autorUltimo && e.cav){
+      e.cav.ultimoAtacanteToken = autorUltimo.token;
+      e.cav.ultimoAtacanteNome = autorUltimo.nome;
+    } else if (e.cav && player){
+      e.cav.ultimoAtacanteToken = "local";
+      e.cav.ultimoAtacanteNome = player.name;
+    }
+    cavaleiroEcoVinculo(e, dmg);
+  }
   e.hp -= dmg; e.flash = 0.14;
   if (e.type === "demonio" && dmg > 0 && typeof reiRegistrarDanoPressao === "function")
     reiRegistrarDanoPressao(e, dmg);
@@ -7192,6 +7219,25 @@ function killEnemy(e){
   if (scene !== "lobby") burst(e.x, e.y, DUNGEONS[scene].portal, 14, 150);
   if (e.boss){ screenFlash("#ffffff", 0.5); hitstopT = Math.max(hitstopT, 0.09); SFX.boom(); }
   shake = Math.max(shake, e.boss ? 15 : 4);
+  if (e.controlado){
+    /* fantoche do Cavaleiro: dissolve, loot pequeno, sem recrutar */
+    floater(e.x, e.y - e.r - 44, "FANTOCHE DERRUBADO!", "#8fe3ff", 23);
+    toast("O " + e.name + " caiu e dissolveu em névoa, recruta — " +
+          "sem loot de chefe e sem recrutar. O Cavaleiro perdeu o " +
+          "fantoche.", "#8fe3ff");
+    soulParticles(e.x, e.y + 8, "#8fe3ff", 36);
+    ringFx(e.x, e.y, 150, "#8fe3ff", 0.7);
+    if (bossRef && bossRef.type === "cavaleiro" && bossRef.cav){
+      bossRef.cav.controladoTipo = "";
+      bossRef.cav.controladoT = 0;
+      bossRef.cav.invocacaoCd = CAVALEIRO_INVOCACAO_CD;
+    }
+    dropLoot(e);
+    dropXpOrbs(e.x, e.y, e.xp, null);
+    dropSpecialLoot(e);
+    checkRoomCleared(); updateHUD(); updateObjective();
+    return;
+  }
   /* cadáver fica no chão: dá pra levantar como servo */
   corpses.push({ type:e.type, x:e.x, y:e.y, r:e.r, boss:e.boss, t:32, face:e.face,
                  reiNivel:e.reiNivel || undefined,
@@ -7232,7 +7278,8 @@ function killEnemy(e){
 }
 function dropLoot(e){
   var s = MONSTERS[e.type];
-  var coins = e.boss ? 12 : irand(1,3);
+  var chefeLoot = e.boss && !e.controlado;
+  var coins = chefeLoot ? 12 : irand(1,3);
   var totalGold = irand(e.gold[0], e.gold[1]);
   for (var i = 0; i < coins; i++)
     pickups.push({ kind:"coin", x:e.x+rand(-28,28), y:e.y+rand(-20,20),
@@ -7240,17 +7287,17 @@ function dropLoot(e){
   /* materiais da masmorra */
   Object.keys(s.mats || {}).forEach(function(id){
     var chance = s.mats[id];
-    var n = e.boss ? irand(3,5) : (Math.random() < chance ? 1 : 0);
+    var n = chefeLoot ? irand(3,5) : (Math.random() < chance ? 1 : 0);
     for (var j = 0; j < n; j++)
       pickups.push({ kind:"mat", mat:id, x:e.x+rand(-24,24), y:e.y+rand(-18,18),
         vx:rand(-70,70), vy:rand(-95,0), value:1, t:rand(0,6) });
   });
-  if (!e.boss && Math.random() < 0.3)
+  if (!chefeLoot && Math.random() < 0.3)
     pickups.push({ kind:"mat", mat:"alma", x:e.x, y:e.y-8, vx:rand(-40,40), vy:rand(-85,-20), value:1, t:0 });
-  if (!e.boss && Math.random() < 0.16)
+  if (!chefeLoot && Math.random() < 0.16)
     pickups.push({ kind:"mat", mat:"ferro", x:e.x+rand(-16,16), y:e.y, vx:rand(-50,50), vy:rand(-80,0), value:1, t:0 });
   var roll = Math.random();
-  if (e.boss || roll < 0.14)
+  if (chefeLoot || roll < 0.14)
     pickups.push({ kind:"heart", x:e.x+rand(-18,18), y:e.y+rand(-14,14), vx:rand(-50,50), vy:rand(-70,0), value:28, t:0 });
   else if (roll < 0.26)
     pickups.push({ kind:"mana", x:e.x+rand(-18,18), y:e.y+rand(-14,14), vx:rand(-50,50), vy:rand(-70,0), value:34, t:0 });
@@ -8728,7 +8775,9 @@ var BOOKS = [
     { h:"Um quinto portal, sem legião", t:"O portal de luz fria leva à <b>Fortaleza do Cavaleiro</b>. Lá dentro não tem monstro de sala: tem <b>armadilha e puzzle coop</b> — duas placas pra pisar junto, alavancas longe uma da outra e runas pra desarmar sob espinhos. Sozinho dá também: placa segura <b>6 segundos</b>, alavanca dá <b>10</b>, e servo em cima da placa ou da runa conta como peso. Ninguém fica travado por jogar sozinho, e ninguém cai direto no boss." },
     { h:"Ele escala pela tua ficha", t:"O Cavaleiro das Trevas é <b>sempre difícil e nunca impossível</b>, em qualquer nível: a vida e o dano dele nascem da <b>ficha de quem entrou</b> — tua vida máxima e teu dano, não teu nível. Ele aguenta umas <b>46 pancadas boas</b> e te derruba em umas <b>6 ou 7</b>, seja tu nível 20 ou 150. Subir de nível não facilita; quem decide é execução. Em <b>time</b>, a ficha soma todo mundo que entrou — e se alguém cair no meio, ele <b>não desescala</b>. A barra dele mostra por quantos jogadores ele escalou." },
     { h:"Ele aprende teu estilo", t:"Repete a mesma magia e ele <b>aprende a bloquear</b>: cada repetição entra menos, até um teto — nunca zera. Fica longe atirando e ele <b>aprende a encurtar</b>, avançando em disparada. Cerca ele de servos e ele <b>aprende a limpar área</b> com varredura girando a espada. Mas aprender uma coisa <b>abre brecha pra outra</b>: por <b>8 segundos</b> ele toma <b>+30% de dano</b> do resto. Troca de estratégia e a luta anda. E ele <b>lembra de ti entre visitas</b>: tua magia favorita já entra bloqueada na próxima ida." },
-    { h:"Ilusão e o cavalo roxo", t:"No meio da luta ele <b>some e volta vestido de um dos jogadores</b> — mesmo nome, mesma cara, mesma arma. Um dos dois é falso: descobre pelo comportamento e bate no certo. Sozinho, ele vira uma <b>cópia tua</b>. Pressionado, ele <b>chama o cavalo roxo alado</b> de aura brilhante, que chega voando; montado, vira <b>investida</b> atravessando o pátio. Bate nele montado até <b>derrubar da sela</b>: caído, ele fica aberto tomando dano extra enquanto levanta." },
+    { h:"Ele se regenera", t:"Ferido, o Cavaleiro <b>recupera 0,35% da vida máxima por segundo</b> — número verde subindo e faixa verde na ponta da barra dele. Não é parede: isso vale umas <b>0,16 pancadas boas por segundo</b>, então dano sustentado vence com folga; quem recua e espera é que vê a barra subir. <b>Golpe forte</b> (2,5% ou mais da vida máxima dele de uma vez) <b>pausa a regeneração por 3 segundos</b>, e durante a <b>brecha de aprendizado</b> ela também fica pausada. Mantém a pressão, recruta." },
+    { h:"Ilusão e o cavalo roxo", t:"No meio da luta ele <b>some e volta vestido de um dos jogadores</b> — mesmo nome, mesma cara, mesma arma. Um dos dois é falso: descobre pelo comportamento e bate no certo. Sozinho, ele vira uma <b>cópia tua</b>. Cuidado com o <b>vínculo da ilusão</b>: bater no Cavaleiro disfarçado faz <b>25% do dano ecoar no jogador clonado</b> (solo: em ti), com <b>teto de 5% da vida máxima dele por golpe</b> e <b>piso de 1 de vida</b> — o vínculo machuca e avisa na tela, mas <b>nunca mata</b> o amigo. Pressionado, ele <b>chama o cavalo roxo alado</b> de aura brilhante, que chega voando; montado, vira <b>investida</b> atravessando o pátio. Bate nele montado até <b>derrubar da sela</b>: caído, ele fica aberto tomando dano extra enquanto levanta." },
+    { h:"Ele comanda os outros chefes", t:"Pressionado, o Cavaleiro <b>invoca e controla</b> os outros chefes, <b>um por vez</b> e com telegrafe: <b>Gladiador Dourado aos 72%</b> de vida, <b>Rei Dragão aos 48%</b> e <b>Rei Demônio aos 24%</b>. Não é o chefe cheio da masmorra dele: é um fantoche escalado pela tua ficha, com umas <b>10 pancadas boas</b> de vida e dano que derruba em umas <b>12</b>. Ele <b>aponta o alvo</b> e comanda — mas enquanto comanda, anda devagar, <b>não regenera</b>, não usa ilusão nem chama o cavalo. O fantoche <b>não dá loot de chefe</b> e <b>não recruta</b> pelo Levantar Servo: morto, dissolve em névoa com loot pequeno. Se ninguém derrubar, o controle quebra em <b>50 segundos</b>." },
     { h:"Indomável", t:"É o único chefe que o <b>Levantar Servo não recruta</b>. Tenta levantar o corpo e ele se desfaz em névoa: <b>“Eu não sirvo a ninguém.”</b> Nada é cobrado. O que cai dele é ferro, Fragmento de Alma, ouro e XP na medida da ficha do time — e a certeza de que na próxima visita ele vai lembrar como tu lutou." }
   ]}
 ];
@@ -9540,6 +9589,7 @@ var GRAB_DEFS = {
 };
 function grabDef(e){ return e ? GRAB_DEFS[e.type] : null; }
 function canStartGrab(e, target, d){
+  if (e.controlado) return false;
   var def = grabDef(e);
   return !!def && target === player && !grab && state === "playing" &&
     scene !== "lobby" && scene !== "biblioteca" &&
@@ -9884,6 +9934,7 @@ var QTE_DEFS = {
 };
 function qteDef(e){ return e && e.boss ? QTE_DEFS[e.type] : null; }
 function canStartQTE(e, target, d){
+  if (e.controlado) return false;
   var def = qteDef(e);
   return !!def && target === player && !qte && !grab && state === "playing" &&
     (e.qteCd || 0) <= 0 && e.state === "chase" &&
@@ -10522,6 +10573,7 @@ function updateEnemy(e, dt){
     }
   }
   if (e.type === "demonio") reiAtualizarAvaliacao(e, dt);
+  if (e.type === "cavaleiro") cavaleiroAtualizarRegen(e, dt);
   if (e.freezeT > 0){
     if (e.state === "grabWindup" || e.state === "grabLunge" || e.state === "qteWindup") e.state = "chase";
     e.freezeT -= dt; return;
@@ -11516,6 +11568,39 @@ function reiAtualizarAvaliacao(e, dt){
  * alado e monta, e é INDOMÁVEL: Levantar Servo não recruta ele.
  * Aprender uma coisa abre brecha pra outra: nunca impossível. */
 var CAVALEIRO_MEM_KEY = "rpg-masmorras-cavaleiro-memoria-v1";
+/* Regeneração (Caio, 2026-12-20): 0,35% da vida máxima por segundo.
+ * Como a vida dele é 46 pancadas boas da ficha, isso é ~0,16
+ * pancada boa/s — dano sustentado (até 1 pancada boa a cada 2s)
+ * vence com folga; recuar e esperar é que deixa a barra subir.
+ * Golpe forte (>=2,5% da vida máxima dele) pausa 3s; brecha de
+ * aprendizado pausa enquanto estiver aberta. Nunca impossível. */
+var CAVALEIRO_REGEN_PCT_SEG = 0.0035;
+var CAVALEIRO_REGEN_PAUSA_SEG = 3;
+var CAVALEIRO_GOLPE_FORTE_PCT = 0.025;
+/* Vínculo da ilusão (Caio, 2026-12-20): bater no disfarçado ecoa
+ * 25% do dano final no jogador clonado (solo: no próprio jogador),
+ * teto de 5% da vida máxima do clonado por golpe e piso de 1 de
+ * vida — machuca e avisa, nunca mata o amigo de forma invisível. */
+var CAVALEIRO_VINCULO_FRACAO = 0.25;
+var CAVALEIRO_VINCULO_TETO_PCT_VIDA = 0.05;
+var cavaleiroVinculoAvisoLocalEm = 0;
+/* Chefes controlados (Caio, 2026-12-20): um por vez, telegrafado,
+ * nas fases 72/48/24% — Gladiador, Rei Dragão, Rei Demônio (a
+ * Fúria fica fora: ilusão+vínculo+cavalo+regeneração já empilham).
+ * Fantoche escalado pela ficha: ~10 pancadas boas de vida, dano
+ * que derruba em ~12. Enquanto comanda, o Cavaleiro anda devagar,
+ * NÃO regenera, não usa ilusão nem cavalo. Sem loot de chefe, sem
+ * recrutar; controle quebra em 50s. */
+var CAVALEIRO_INVOCACOES = [
+  { tipo:"gladiador", limiar:0.72 },
+  { tipo:"dragao", limiar:0.48 },
+  { tipo:"demonio", limiar:0.24 }
+];
+var CAVALEIRO_CONTROLADO_PANCADAS = 10;
+var CAVALEIRO_CONTROLADO_DERRUBA_EM = 12;
+var CAVALEIRO_INVOCACAO_TELEGRAFE = 1.6;
+var CAVALEIRO_CONTROLE_DURACAO = 50;
+var CAVALEIRO_INVOCACAO_CD = 12;
 var cavaleiroMemoria = { magias:{}, arma:0, longe:0, servos:0,
                          visitas:0, vitorias:0 };
 function cavaleiroLerMemoria(){
@@ -11584,9 +11669,19 @@ function cavaleiroPreparar(e){
             Math.round(650 + esc.somaDano * 4.5)];
   e.cav = {
     jogadores:esc.jogadores, somaDano:esc.somaDano,
+    maiorVida:esc.maiorVida,
     aprendido:{}, contadores:{}, brechaT:0,
     ilusao:null, ilusaoCd:13, ilusoes:0,
     cavalo:"", cavaloChamadas:0, danoMontado:0,
+    regenPausaT:0, regenAcc:0, regenFloaterT:0, regenAtiva:false,
+    regenPorSegundo:Math.round(esc.hp * CAVALEIRO_REGEN_PCT_SEG),
+    regenUltimo:0, regenPulso:0, regenTotal:0,
+    vinculoUltimo:0, vinculoPulso:0, vinculoAlvoNome:"",
+    vinculoAlvoToken:"", vinculoAvisoEm:0,
+    invocacoes:0, invocacaoCd:0, invocandoTipo:"", invocandoT:0,
+    invocandoX:0, invocandoY:0, controladoTipo:"", controladoT:0,
+    controladoAlvoNome:"", controladoAlvoToken:"",
+    ultimoAtacanteToken:"", ultimoAtacanteNome:"",
     investidaCd:2.5, lutaT:0, avisouMemoria:false
   };
   var fav = cavaleiroMagiaFavorita();
@@ -11604,6 +11699,7 @@ function cavaleiroAprender(e, chave, rotulo){
   var antes = cav.aprendido[chave] || 0;
   cav.aprendido[chave] = Math.min(4, antes + 1);
   cav.brechaT = 8; /* aprendeu uma coisa, abriu brecha pra outra */
+  cavaleiroPausarRegen(e, CAVALEIRO_REGEN_PAUSA_SEG);
   floater(e.x, e.y - e.r - 44, "ELE APRENDEU: " + rotulo + "!",
           "#8fe3ff", 21);
   toast("O Cavaleiro aprendeu " + rotulo + ", recruta — repetir isso " +
@@ -11659,11 +11755,229 @@ function cavaleiroRegistrarGolpe(e, dmg, autor, servoAutor, arma, magiaId){
   if ((cav.brechaT || 0) > 0) return Math.round(dmg * 1.3);
   return dmg;
 }
+function cavaleiroRegenPorSegundo(e){
+  return Math.max(0, (e.maxHp || 0) * CAVALEIRO_REGEN_PCT_SEG);
+}
+function cavaleiroPausarRegen(e, segundos){
+  var cav = e.cav; if (!cav || e.dead) return;
+  cav.regenPausaT = Math.max(cav.regenPausaT || 0, segundos || 0);
+  cav.regenAtiva = false;
+}
+function cavaleiroAtualizarRegen(e, dt){
+  var cav = e.cav; if (!cav || e.dead || e.hp <= 0) return 0;
+  cav.regenPorSegundo = Math.round(cavaleiroRegenPorSegundo(e));
+  if (cav.invocandoTipo || cavaleiroControladoVivo(e)){
+    cav.regenAtiva = false;
+    return 0;
+  }
+  if ((cav.brechaT || 0) > 0){
+    /* brecha aberta: regeneração pausada; a pausa do golpe forte
+     * só começa a contar quando a brecha fechar */
+    cav.regenAtiva = false;
+    return 0;
+  }
+  if ((cav.regenPausaT || 0) > 0){
+    cav.regenPausaT = Math.max(0, cav.regenPausaT - dt);
+    cav.regenAtiva = false;
+    return 0;
+  }
+  if (e.hp >= e.maxHp){
+    cav.regenAtiva = false; cav.regenAcc = 0; cav.regenFloaterT = 0;
+    return 0;
+  }
+  var cura = Math.min(e.maxHp - e.hp, cavaleiroRegenPorSegundo(e) * dt);
+  if (cura <= 0){ cav.regenAtiva = false; return 0; }
+  e.hp += cura;
+  cav.regenAtiva = true;
+  cav.regenAcc = (cav.regenAcc || 0) + cura;
+  cav.regenTotal = (cav.regenTotal || 0) + cura;
+  cav.regenFloaterT = (cav.regenFloaterT || 0) - dt;
+  if (Math.random() < dt * 7)
+    soulParticles(e.x + rand(-26, 26), e.y + rand(-6, 22), "#7ee787", 1);
+  if (cav.regenFloaterT <= 0 && cav.regenAcc >= 1){
+    var mostrado = Math.max(1, Math.round(cav.regenAcc));
+    cav.regenUltimo = mostrado;
+    cav.regenPulso = (cav.regenPulso || 0) + 1;
+    floater(e.x + rand(-14, 14), e.y - e.r - 34,
+            "+" + mostrado, "#7ee787", 19);
+    cav.regenAcc = 0;
+    cav.regenFloaterT = 1;
+  }
+  return cura;
+}
+function cavaleiroAplicarVinculoLocal(eco, nome, avisar){
+  if (!player || state !== "playing" || scene !== "cavaleiro") return 0;
+  var aplicado = Math.max(0, Math.min(Math.round(eco || 0),
+    Math.floor(player.hp - 1))); /* piso de 1: vínculo nunca mata */
+  if (aplicado > 0){
+    player.hp -= aplicado;
+    player.hurtT = Math.max(player.hurtT || 0, 0.3);
+    hurtVignette = Math.max(hurtVignette, 0.55);
+    shake = Math.max(shake, 5);
+    floater(player.x, player.y - 62,
+            "-" + aplicado + " vínculo", "#ff9db0", 20);
+    burst(player.x, player.y, "#ff9db0", 12, 170);
+    soulParticles(player.x, player.y + 8, "#8fe3ff", 10);
+    SFX.hurt(); updateHUD();
+  } else if (player.hp <= 1){
+    floater(player.x, player.y - 62,
+            "vínculo segurou em 1 de vida", "#ff9db0", 16);
+  }
+  var agora = Date.now();
+  if (avisar !== false && agora - cavaleiroVinculoAvisoLocalEm > 4000){
+    cavaleiroVinculoAvisoLocalEm = agora;
+    toast("O vínculo da ilusão machuca " + (nome || player.name) +
+      ", recruta: parte do dano no disfarçado ecoa no clonado. " +
+      "Não mata — piso de 1 de vida — mas para de bater nele ou " +
+      "derruba a ilusão rápido.", "#ff9db0");
+  }
+  return aplicado;
+}
+function cavaleiroEcoVinculo(e, dmg){
+  var cav = e.cav;
+  if (!cav || !cav.ilusao || dmg <= 0) return 0;
+  var ilusao = cav.ilusao;
+  var vidaMaxClonado = Math.max(60, ilusao.vidaMax ||
+    (player ? player.maxHp : 120));
+  var teto = Math.max(1,
+    Math.round(vidaMaxClonado * CAVALEIRO_VINCULO_TETO_PCT_VIDA));
+  var eco = Math.min(teto,
+    Math.floor(dmg * CAVALEIRO_VINCULO_FRACAO));
+  if (eco <= 0) return 0;
+  cav.vinculoUltimo = eco;
+  cav.vinculoPulso = (cav.vinculoPulso || 0) + 1;
+  cav.vinculoAlvoNome = ilusao.nome || "Recruta";
+  cav.vinculoAlvoToken = ilusao.token || "local";
+  floater(e.x, e.y - e.r - 58,
+          "vínculo -" + eco + " em " + cav.vinculoAlvoNome,
+          "#ff9db0", 19);
+  ringFx(e.x, e.y, 120, "#ff9db0", 0.45);
+  soulParticles(e.x, e.y + 8, "#ff9db0", 14);
+  var agora = Date.now();
+  if (agora - (cav.vinculoAvisoEm || 0) > 4000){
+    cav.vinculoAvisoEm = agora;
+    toast("O vínculo da ilusão machuca " + cav.vinculoAlvoNome +
+      ", recruta: 25% do dano no disfarçado ecoa nele (teto de 5% " +
+      "da vida dele por golpe, piso de 1 — não mata).", "#ff9db0");
+  }
+  if (cav.vinculoAlvoToken === "local" ||
+      typeof window === "undefined" || !window.__onlVinculoIlusao)
+    cavaleiroAplicarVinculoLocal(eco, cav.vinculoAlvoNome, false);
+  else
+    window.__onlVinculoIlusao(cav.vinculoAlvoToken, eco,
+      cav.vinculoAlvoNome, e.x, e.y);
+  return eco;
+}
+function cavaleiroControladoVivo(e){
+  return enemies.filter(function(o){
+    return o.controlado && !o.dead;
+  })[0] || null;
+}
+function cavaleiroNomeControlado(tipo){
+  return (MONSTERS[tipo] ? MONSTERS[tipo].name : tipo) + " controlado";
+}
+function cavaleiroIniciarInvocacao(e, tipo){
+  var cav = e.cav;
+  var candidatos = cavaleiroCandidatos();
+  var alvo = candidatos.filter(function(c){
+    return c.token === cav.ultimoAtacanteToken;
+  })[0] || candidatos.slice().sort(function(a, b){
+    return (b.dano || 0) - (a.dano || 0);
+  })[0] || candidatos[0];
+  cav.invocandoTipo = tipo;
+  cav.invocandoT = CAVALEIRO_INVOCACAO_TELEGRAFE;
+  cav.controladoAlvoToken = alvo ? alvo.token : "local";
+  cav.controladoAlvoNome = alvo ? alvo.nome : (player ? player.name : "Recruta");
+  var lado = e.x < WW / 2 ? 1 : -1;
+  cav.invocandoX = clamp(e.x + lado * 240, WALL + 80, WW - WALL - 80);
+  cav.invocandoY = clamp(e.y + rand(-70, 90), WALL + 80, WH - WALL - 80);
+  e.state = "cavInvocando"; e.stateT = CAVALEIRO_INVOCACAO_TELEGRAFE;
+  e.face = Math.atan2(cav.invocandoY - e.y, cav.invocandoX - e.x);
+  effects.push({ kind:"telegraph", x:cav.invocandoX, y:cav.invocandoY,
+                 r:110, t:CAVALEIRO_INVOCACAO_TELEGRAFE,
+                 maxT:CAVALEIRO_INVOCACAO_TELEGRAFE, color:"#8fe3ff" });
+  floater(e.x, e.y - e.r - 48,
+          "ELE INVOCA: " + cavaleiroNomeControlado(tipo).toUpperCase() + "!",
+          "#8fe3ff", 22);
+  toast("O Cavaleiro invoca o " + cavaleiroNomeControlado(tipo) +
+    ", recruta — um por vez, escalado pela tua ficha. Ele aponta pra " +
+    cav.controladoAlvoNome + ". Enquanto comanda, não regenera.",
+    "#8fe3ff");
+  SFX.roar(); shake = Math.max(shake, 8);
+}
+function cavaleiroConcluirInvocacao(e){
+  var cav = e.cav;
+  var tipo = cav.invocandoTipo;
+  cav.invocandoTipo = ""; cav.invocandoT = 0;
+  e.state = "chase"; e.patternCd = Math.max(e.patternCd || 0, 2);
+  e.atkCd = Math.max(e.atkCd || 0, 1.5);
+  if (!tipo || cavaleiroControladoVivo(e)) return null;
+  var m = spawnEnemy(tipo, cav.invocandoX, cav.invocandoY);
+  var safe = nearestSafePoint(m, m.x, m.y); m.x = safe.x; m.y = safe.y;
+  m.controlado = true;
+  m.name = cavaleiroNomeControlado(tipo);
+  m.hp = m.maxHp = Math.round((cav.somaDano || 40) *
+    CAVALEIRO_CONTROLADO_PANCADAS);
+  m.dmg = Math.max(6, Math.round((cav.maiorVida || 120) /
+    CAVALEIRO_CONTROLADO_DERRUBA_EM));
+  m.danoEscala = m.dmg / Math.max(1, MONSTERS[tipo].dmg);
+  m.speed = MONSTERS[tipo].speed * 0.92;
+  m.r = Math.round(MONSTERS[tipo].r * 0.92);
+  m.alpha = 0.94;
+  m.xp = Math.round((cav.somaDano || 40) * 0.8);
+  m.gold = [Math.round(cav.somaDano || 40),
+            Math.round((cav.somaDano || 40) * 1.5)];
+  m.seated = 0; m.summonStage = 99;
+  m.avaliacao = null; m.avaliacaoCd = 999; m.rajadaCd = 999;
+  m.shieldUp = false; m.patternCd = 2.2; m.atkCd = 1.2;
+  m.aggroTarget = player; m.aggroT = 12;
+  bossRef = e; /* o chefe da barra continua sendo o Cavaleiro */
+  cav.invocacoes++;
+  cav.controladoTipo = tipo;
+  cav.controladoT = CAVALEIRO_CONTROLE_DURACAO;
+  burst(m.x, m.y, "#8fe3ff", 52, 320);
+  soulParticles(m.x, m.y + 10, "#8fe3ff", 30);
+  ringFx(m.x, m.y, 170, "#8fe3ff", 0.7);
+  floater(m.x, m.y - m.r - 52,
+          m.name.toUpperCase() + " — ALVO: " +
+          cav.controladoAlvoNome.toUpperCase(), "#8fe3ff", 20);
+  toast("O Cavaleiro aponta pra " + cav.controladoAlvoNome +
+    " e o " + m.name + " obedece, recruta. Derruba o fantoche: " +
+    "sem loot de chefe, sem recrutar.", "#8fe3ff");
+  SFX.roar(); shake = Math.max(shake, 11);
+  updateObjective();
+  return m;
+}
+function cavaleiroDissolverControlado(e, motivo){
+  var cav = e.cav;
+  var m = cavaleiroControladoVivo(e);
+  if (m){
+    m.dead = true; m.hp = 0;
+    burst(m.x, m.y, "#2c313d", 44, 260);
+    soulParticles(m.x, m.y + 8, "#8fe3ff", 34);
+    ringFx(m.x, m.y, 150, "#8fe3ff", 0.7);
+    floater(m.x, m.y - m.r - 44, "O controle quebrou!", "#8fe3ff", 21);
+  }
+  if (cav){
+    cav.controladoTipo = ""; cav.controladoT = 0;
+    cav.invocacaoCd = CAVALEIRO_INVOCACAO_CD;
+  }
+  if (motivo) toast(motivo, "#8fe3ff");
+  updateObjective();
+}
 function cavaleiroStatusTexto(e){
   var cav = e.cav; if (!cav) return "";
   var partes = [];
+  if (cav.invocandoTipo)
+    partes.push("INVOCANDO " + cavaleiroNomeControlado(cav.invocandoTipo) +
+      " — alvo: " + (cav.controladoAlvoNome || "Recruta"));
+  else if (cav.controladoTipo)
+    partes.push("COMANDANDO " + cavaleiroNomeControlado(cav.controladoTipo) +
+      " contra " + (cav.controladoAlvoNome || "Recruta") + " (" +
+      Math.ceil(cav.controladoT || 0) + "s de controle)");
   if (cav.ilusao) partes.push("ILUSÃO: vestido de " + cav.ilusao.nome +
-    " — um dos dois é falso");
+    " — um dos dois é falso · vínculo ecoa 25% em " + cav.ilusao.nome +
+    " (teto 5%/golpe, piso 1)");
   if (cav.cavalo === "montado") partes.push(
     "MONTADO no cavalo roxo — derruba ele da sela");
   else if (cav.cavalo === "chegando") partes.push("o cavalo dele vem aí");
@@ -11676,6 +11990,23 @@ function cavaleiroStatusTexto(e){
     partes.push("já aprendeu: " + aprendidos.join(", "));
   if ((cav.brechaT || 0) > 0)
     partes.push("BRECHA ABERTA +" + "30% por " + Math.ceil(cav.brechaT) + "s");
+  var regenSeg = cav.regenPorSegundo ||
+    Math.round(cavaleiroRegenPorSegundo(e));
+  if (cav.invocandoTipo || cav.controladoTipo)
+    partes.push("regeneração pausada enquanto ele comanda");
+  else if ((cav.brechaT || 0) > 0)
+    partes.push("regeneração pausada pela brecha");
+  else if ((cav.regenPausaT || 0) > 0)
+    partes.push("regeneração pausada " + Math.ceil(cav.regenPausaT) +
+      "s — mantém a pressão");
+  else if (cav.regenAtiva)
+    partes.push("REGENERANDO +" + regenSeg + " vida/s (0,35%/s) — " +
+      "golpe forte pausa 3s");
+  else if (e.hp < e.maxHp)
+    partes.push("regeneração +" + regenSeg + " vida/s (0,35%/s)");
+  else
+    partes.push("regeneração pronta: +" + regenSeg +
+      " vida/s (0,35%/s) — golpe forte pausa 3s");
   if (!partes.length)
     partes.push("ele escala pela ficha de quem entrou (" +
       cav.jogadores + (cav.jogadores === 1 ? " jogador" : " jogadores") +
@@ -11722,6 +12053,21 @@ function cavaleiroAtualizar(e, dt, target, d, a, slow){
   cav.brechaT = Math.max(0, (cav.brechaT || 0) - dt);
   cav.ilusaoCd = Math.max(0, (cav.ilusaoCd || 0) - dt);
   cav.investidaCd = Math.max(0, (cav.investidaCd || 0) - dt);
+  cav.invocacaoCd = Math.max(0, (cav.invocacaoCd || 0) - dt);
+  var controladoVivo = cavaleiroControladoVivo(e);
+  if (controladoVivo){
+    cav.controladoTipo = controladoVivo.type;
+    cav.controladoT = Math.max(0, (cav.controladoT || 0) - dt);
+    controladoVivo.aggroTarget = player;
+    controladoVivo.aggroT = Math.max(controladoVivo.aggroT || 0, 2);
+    if (cav.controladoT <= 0)
+      cavaleiroDissolverControlado(e,
+        "O controle quebrou, recruta: o fantoche dissolveu em névoa.");
+  } else if (cav.controladoTipo && !cav.invocandoTipo){
+    cav.controladoTipo = ""; cav.controladoT = 0;
+    cav.invocacaoCd = Math.max(cav.invocacaoCd || 0,
+      CAVALEIRO_INVOCACAO_CD);
+  }
   if (cav.ilusao){
     cav.ilusao.t -= dt;
     if (cav.ilusao.t <= 0){
@@ -11737,12 +12083,22 @@ function cavaleiroAtualizar(e, dt, target, d, a, slow){
             "de " + SPELLS[cav.lembraMagia].name + ". Varia o repertório.",
             "#8fe3ff");
     else
-      toast("O Cavaleiro escala pela ficha de quem entrou e aprende " +
-            "teu estilo, recruta. Repetir o mesmo golpe ensina ele.",
+      toast("O Cavaleiro escala pela ficha de quem entrou, aprende " +
+            "teu estilo e se regenera 0,35% da vida por segundo, " +
+            "recruta. Golpe forte pausa a regeneração por 3s — " +
+            "mantém a pressão.",
             "#8fe3ff");
   }
   var hpFrac = e.hp / Math.max(1, e.maxHp);
   /* estados próprios */
+  if (e.state === "cavInvocando"){
+    e.face = Math.atan2(cav.invocandoY - e.y, cav.invocandoX - e.x);
+    if (Math.random() < 0.9)
+      soulParticles(cav.invocandoX + rand(-70, 70),
+                    cav.invocandoY + rand(-30, 50), "#8fe3ff", 2);
+    if ((e.stateT -= dt) <= 0) cavaleiroConcluirInvocacao(e);
+    return true;
+  }
   if (e.state === "cavSumindo"){
     e.alpha = Math.max(0.05, e.alpha - dt * 1.6);
     if ((e.stateT -= dt) <= 0){
@@ -11755,7 +12111,9 @@ function cavaleiroAtualizar(e, dt, target, d, a, slow){
       e.x = clamp(baseX + lado * rand(90, 150), WALL + 60, WW - WALL - 60);
       e.y = clamp(baseY + rand(-40, 60), WALL + 60, WH - WALL - 60);
       e.alpha = 1; e.state = "chase";
-      cav.ilusao = { nome:alvo.nome, skin:alvo.skin || "padrao",
+      cav.ilusao = { nome:alvo.nome, token:alvo.token || "local",
+                     vidaMax:alvo.vidaMax || 120,
+                     skin:alvo.skin || "padrao",
                      arma:alvo.arma || "treino", nivel:alvo.nivel || 1,
                      t:12 };
       cav.ilusaoCd = 26;
@@ -11763,8 +12121,9 @@ function cavaleiroAtualizar(e, dt, target, d, a, slow){
       floater(e.x, e.y - 96, alvo.nome + "  ·  Nv " + (alvo.nivel || 1),
               "#fff3d6", 17);
       toast("ILUSÃO: um " + alvo.nome + " a mais na sala, recruta. " +
-            "O falso luta igual a ele — descobre pelo comportamento " +
-            "e bate no certo.", "#8fe3ff");
+            "O falso luta igual a ele — e o vínculo ecoa 25% do dano " +
+            "no disfarçado pra " + alvo.nome + " (teto de 5% da vida " +
+            "dele por golpe, piso de 1: machuca, não mata).", "#8fe3ff");
       SFX.roar();
     }
     return true;
@@ -11830,20 +12189,30 @@ function cavaleiroAtualizar(e, dt, target, d, a, slow){
     return true;
   }
   if (e.state !== "chase") return false;
+  /* fases de invocação: um fantoche por vez, sem empilhar com
+   * ilusão/cavalo — espera a janela limpar */
+  var proximaInvocacao = CAVALEIRO_INVOCACOES[cav.invocacoes || 0];
+  if (proximaInvocacao && hpFrac <= proximaInvocacao.limiar &&
+      !controladoVivo && !cav.invocandoTipo && !cav.ilusao &&
+      !cav.cavalo && (cav.invocacaoCd || 0) <= 0){
+    cavaleiroIniciarInvocacao(e, proximaInvocacao.tipo);
+    return true;
+  }
   /* pressionado: chama o cavalo (1ª vez <55%, de novo <25%) */
-  if (!cav.cavalo && cav.cavaloChamadas === 0 && hpFrac < 0.55){
+  if (!controladoVivo && !cav.cavalo && cav.cavaloChamadas === 0 && hpFrac < 0.55){
     cavaleiroChamarCavalo(e); return true;
   }
-  if (!cav.cavalo && cav.cavaloChamadas === 1 && hpFrac < 0.25){
+  if (!controladoVivo && !cav.cavalo && cav.cavaloChamadas === 1 && hpFrac < 0.25){
     cavaleiroChamarCavalo(e); return true;
   }
   var montado = cav.cavalo === "montado";
   var sp = e.speed * slow * (montado ? 1.85 : 1) *
-           (cav.aprendido.longe ? 1.14 : 1);
+           (cav.aprendido.longe ? 1.14 : 1) *
+           (controladoVivo ? 0.55 : 1); /* comandando, anda devagar */
   e.patternCd -= dt;
   if (e.patternCd <= 0){
     e.patternCd = montado ? 2.6 : 3.1;
-    if (!montado && cav.ilusaoCd <= 0 && cav.lutaT > 8 && !cav.ilusao){
+    if (!montado && !controladoVivo && cav.ilusaoCd <= 0 && cav.lutaT > 8 && !cav.ilusao){
       cavaleiroIniciarIlusao(e); return true;
     }
     var servosPerto = (tropaOculta ? [] : servants)
@@ -11881,7 +12250,7 @@ function cavaleiroAtualizar(e, dt, target, d, a, slow){
     e.y += Math.sin(a) * sp * dt;
     e.face = a;
   } else if (e.atkCd <= 0){
-    e.atkCd = montado ? 1.25 : 0.95; e.swingT = 0.26;
+    e.atkCd = montado ? 1.25 : (controladoVivo ? 1.6 : 0.95); e.swingT = 0.26;
     effects.push({ kind:"slash", x:e.x, y:e.y, dir:a,
                    range:montado ? 170 : 128, arc:2.2,
                    color:"#8fe3ff", t:0.2, maxT:0.2 });
@@ -11889,6 +12258,9 @@ function cavaleiroAtualizar(e, dt, target, d, a, slow){
     if (dist(e, target) < (montado ? 178 : 136)) hitTarget(e, target, e.dmg);
   }
   return true;
+}
+function danoControlado(e, base){
+  return Math.max(1, Math.round(base * (e.danoEscala || 1)));
 }
 function updateBoss(e, dt, target, d, a, slow){
   var hpFrac = e.hp / e.maxHp;
@@ -11926,7 +12298,7 @@ function updateBoss(e, dt, target, d, a, slow){
           var by2 = clamp(player.y + Math.sin(ca) * cr * 0.72, WALL + 60, WH - WALL - 60);
           var bt = 0.95 + ci * 0.17;
           effects.push({ kind:"telegraph", x:bx2, y:by2, r:112, t:bt, maxT:bt, color:"#ff5a3c" });
-          e.blasts.push({ x:bx2, y:by2, r:112, dmg:78, t:bt });
+          e.blasts.push({ x:bx2, y:by2, r:112, dmg:danoControlado(e, 78), t:bt });
         }
         floater(e.x, e.y - e.r - 30, "CHUVA INFERNAL!", "#ff8a7a", 22);
       }
@@ -11934,7 +12306,7 @@ function updateBoss(e, dt, target, d, a, slow){
         e.state = "recover"; e.stateT = 1.0; e.swingT = 0.45; SFX.roar();
         e.blasts = e.blasts || [];
         effects.push({ kind:"telegraph", x:e.x, y:e.y, r:252, t:0.95, maxT:0.95, color:"#ff5a3c" });
-        e.blasts.push({ x:e.x, y:e.y, r:252, dmg:88, t:0.95 });
+        e.blasts.push({ x:e.x, y:e.y, r:252, dmg:danoControlado(e, 88), t:0.95 });
         floater(e.x, e.y - e.r - 30, "SAI DE PERTO!", "#ff8a7a", 22);
       }
       else if (e.nextMove === "salto"){
@@ -11986,7 +12358,7 @@ function updateBoss(e, dt, target, d, a, slow){
         t.burnTick = (t.burnTick || 0) + dt;
         if (t.burnTick > 0.34){
           t.burnTick = 0;
-          if (t === player) hurtPlayer(15, e.x, e.y, e); else hurtServant(t, 15, e.x, e.y, e);
+          if (t === player) hurtPlayer(danoControlado(e, 15), e.x, e.y, e); else hurtServant(t, danoControlado(e, 15), e.x, e.y, e);
         }
       }
     });
@@ -12006,7 +12378,7 @@ function updateBoss(e, dt, target, d, a, slow){
       screenFlash("#ff9d5c", 0.3);
       [player].concat(servants).forEach(function(t){
         if (dist(e, t) < 175){
-          if (t === player) hurtPlayer(34, e.x, e.y, e); else hurtServant(t, 34, e.x, e.y, e);
+          if (t === player) hurtPlayer(danoControlado(e, 34), e.x, e.y, e); else hurtServant(t, danoControlado(e, 34), e.x, e.y, e);
         }
       });
     }
@@ -12069,8 +12441,8 @@ function updateBoss(e, dt, target, d, a, slow){
       screenFlash("#7c0f1e", 0.36);
       [player].concat(tropaOculta ? [] : servants).forEach(function(t){
         if (dist(e, t) < 205){
-          if (t === player) hurtPlayer(105, e.x, e.y, e);
-          else hurtServant(t, 105, e.x, e.y, e);
+          if (t === player) hurtPlayer(danoControlado(e, 105), e.x, e.y, e);
+          else hurtServant(t, danoControlado(e, 105), e.x, e.y, e);
         }
       });
     }
@@ -12085,12 +12457,12 @@ function updateBoss(e, dt, target, d, a, slow){
   /* chase + escolha de padrão por chefe */
   e.face = a;
   if (e.type === "gladiador"){
-    if (hpFrac < 0.52 && e.summonStage === 0){
+    if (!e.controlado && hpFrac < 0.52 && e.summonStage === 0){
       e.summonStage = 1;
       floater(e.x, e.y - e.r - 26, "Guardas, a mim!", "#ffd23e", 20);
       bossSummon(e, "recruta", 2);
     }
-    if (!e.shieldUp && e.stunT <= 0){
+    if (!e.controlado && !e.shieldUp && e.stunT <= 0){
       e.shieldTimer = (e.shieldTimer || 0) + dt;
       if (e.shieldTimer > 6){ e.shieldUp = true; e.shieldTimer = 0;
         floater(e.x, e.y - e.r - 20, "Ele ergueu o escudo de novo!", "#ffd23e", 17); }
@@ -12104,8 +12476,8 @@ function updateBoss(e, dt, target, d, a, slow){
         startGrabWindup(e); return;
       }
       if (d > 190 && Math.random() < 0.55){
-        enemyShoot(e, target, "lanca", 520, 24);
-        enemyShoot(e, target, "lanca", 520, 24);
+        enemyShoot(e, target, "lanca", 520, danoControlado(e, 24));
+        enemyShoot(e, target, "lanca", 520, danoControlado(e, 24));
       } else {
         e.state = "windup"; e.stateT = 0.5; e.nextMove = "combo";
         floater(e.x, e.y - e.r - 22, "!", "#ffd23e", 26);
@@ -12119,7 +12491,7 @@ function updateBoss(e, dt, target, d, a, slow){
       hitTarget(e, target, e.dmg);
     }
   } else if (e.type === "dragao"){
-    if ((hpFrac < 0.62 && e.summonStage === 0) || (hpFrac < 0.3 && e.summonStage === 1)){
+    if (!e.controlado && ((hpFrac < 0.62 && e.summonStage === 0) || (hpFrac < 0.3 && e.summonStage === 1))){
       e.summonStage++;
       floater(e.x, e.y - e.r - 30, "Filhos, queimem!", "#ff9d5c", 20);
       bossSummon(e, "drake", 2);
@@ -12140,7 +12512,7 @@ function updateBoss(e, dt, target, d, a, slow){
         for (var i = -2; i <= 2; i++){
           var fa = a + i * 0.24;
           projectiles.push({ friendly:false, kind:"fogo", x:e.x + Math.cos(fa)*50, y:e.y - 16,
-            vx:Math.cos(fa)*330, vy:Math.sin(fa)*330, r:12, dmg:22, life:2.6, from:e });
+            vx:Math.cos(fa)*330, vy:Math.sin(fa)*330, r:12, dmg:danoControlado(e, 22), life:2.6, from:e });
         }
         SFX.magic();
       } else {
@@ -12171,7 +12543,7 @@ function updateBoss(e, dt, target, d, a, slow){
       if (dist(e, player) < 128) hurtPlayer(9, e.x, e.y, e);
       servants.forEach(function(s){ if (dist(e, s) < 128) hurtServant(s, 9, e.x, e.y, e); });
     }
-    if ((hpFrac < 0.66 && e.summonStage === 0) || (hpFrac < 0.34 && e.summonStage === 1)){
+    if (!e.controlado && ((hpFrac < 0.66 && e.summonStage === 0) || (hpFrac < 0.34 && e.summonStage === 1))){
       e.summonStage++;
       floater(e.x, e.y - e.r - 28, "A matilha responde…", "#d9c2ff", 19);
       bossSummon(e, "lobo", 2);
@@ -12209,26 +12581,26 @@ function updateBoss(e, dt, target, d, a, slow){
       if (e.auraTick > 0.85){
         e.auraTick = 0;
         ringFx(e.x, e.y, 152, "#c2182e", 0.5);
-        if (dist(e, player) < 152) hurtPlayer(10, e.x, e.y, e);
+        if (dist(e, player) < 152) hurtPlayer(danoControlado(e, 10), e.x, e.y, e);
         if (!tropaOculta) servants.forEach(function(s){
-          if (dist(e, s) < 152) hurtServant(s, 10, e.x, e.y, e);
+          if (dist(e, s) < 152) hurtServant(s, danoControlado(e, 10), e.x, e.y, e);
         });
       }
     }
-    if ((hpFrac < 0.66 && e.summonStage === 0) || (hpFrac < 0.33 && e.summonStage === 1)){
+    if (!e.controlado && ((hpFrac < 0.66 && e.summonStage === 0) || (hpFrac < 0.33 && e.summonStage === 1))){
       e.summonStage++;
       floater(e.x, e.y - e.r - 34, "Legião, a mim!", "#ff8a7a", 21);
       bossSummon(e, "legionario", 2);
     }
     if (e.patternCd <= 0){
       e.patternCd = enraged ? 2.4 : 3.2;
-      if (!e.avaliacao && (e.avaliacaoCd || 0) <= 0 &&
+      if (!e.controlado && !e.avaliacao && (e.avaliacaoCd || 0) <= 0 &&
           (e.avaliacaoUsos || 0) < Math.min(3, e.avaliacaoLiberados || 1)){
         e.state = "windup"; e.stateT = 0.7; e.nextMove = "avaliar";
         floater(e.x, e.y - e.r - 28, "O olho do Rei se abre…", "#ffb03a", 18);
         return;
       }
-      if ((e.rajadaCd || 0) <= 0 && d < 400){
+      if (!e.controlado && (e.rajadaCd || 0) <= 0 && d < 400){
         e.rajadaCd = enraged ? 9 : 11;
         e.state = "windup"; e.stateT = 0.65; e.nextMove = "rajada";
         effects.push({ kind:"telegraph", x:e.x, y:e.y, r:360,
@@ -14776,7 +15148,7 @@ function angryEyes(c, x, y, gap, r, color){
   });
 }
 function hpBarMini(e, color){
-  if (e.hp >= e.maxHp || e.boss) return;
+  if ((e.hp >= e.maxHp || e.boss) && !e.controlado) return;
   var w = Math.max(40, e.r * 2);
   ctx.fillStyle = "rgba(0,0,0,0.62)"; rr(ctx, e.x - w/2, e.y - e.r - 34, w, 7, 3.5); ctx.fill();
   ctx.fillStyle = color || "#d63a2a";
@@ -16041,7 +16413,32 @@ function drawEnemy(e){
       ctx.fillText(rotuloI, e.x, e.y - 79.5);
     });
   } else drawMonsterFigure(ctx, e, false);
-  hpBarMini(e);
+  if (e.controlado && !e.dead){
+    /* fios do Cavaleiro até o fantoche + rótulo claro */
+    if (bossRef && bossRef.type === "cavaleiro" && !bossRef.dead){
+      ctx.save();
+      ctx.strokeStyle = "rgba(143,227,255,0.75)";
+      ctx.lineWidth = 2.4; ctx.setLineDash([7, 7]);
+      ctx.lineDashOffset = -roomTime * 46;
+      ctx.beginPath();
+      ctx.moveTo(bossRef.x, bossRef.y - 34);
+      ctx.quadraticCurveTo((bossRef.x + e.x) / 2,
+        Math.min(bossRef.y, e.y) - 120, e.x, e.y - e.r - 18);
+      ctx.stroke(); ctx.setLineDash([]);
+      ctx.restore();
+    }
+    ctx.textAlign = "center";
+    ctx.font = "900 14px Spectral, serif";
+    var rotuloC = "CONTROLADO PELO CAVALEIRO";
+    var twC = plateWidth(rotuloC, ctx.font) + 18;
+    ctx.fillStyle = "rgba(10,24,38,0.88)";
+    rr(ctx, e.x - twC/2, e.y - e.r - 58, twC, 22, 11); ctx.fill();
+    ctx.strokeStyle = "#8fe3ff"; ctx.lineWidth = 2;
+    rr(ctx, e.x - twC/2, e.y - e.r - 58, twC, 22, 11); ctx.stroke();
+    ctx.fillStyle = "#dff4ff";
+    ctx.fillText(rotuloC, e.x, e.y - e.r - 42.5);
+  }
+  hpBarMini(e, e.controlado ? "#8fe3ff" : null);
   if (e.type === "demonio" && e.avaliacao && !e.dead){
     var avD = e.avaliacao;
     var segAv = Math.max(0, Math.ceil(avD.t));
@@ -16069,12 +16466,30 @@ function drawEnemy(e){
     ctx.fillText(txtAv, e.x, olhoY - 42);
     ctx.restore();
   }
-  if (e.boss && state === "playing"){
-    document.getElementById("bossFill").style.width = clamp(e.hp / e.maxHp * 100, 0, 100) + "%";
+  if (e.boss && e === bossRef && state === "playing"){
+    var bossFillEl = document.getElementById("bossFill");
+    var hpPctBoss = clamp(e.hp / e.maxHp * 100, 0, 100);
+    bossFillEl.style.width = hpPctBoss + "%";
     var shieldEl = document.getElementById("bossShieldFill");
-    /* mecânica de escudo saiu (Avaliar agora é ganho permanente, não
-     * absorção temporária) — campo zerado, barra sempre vazia */
-    if (shieldEl) shieldEl.style.width = "0%";
+    if (e.type === "cavaleiro" && e.cav && e.cav.regenAtiva && !e.dead){
+      /* faixa verde na ponta da barra: a regeneração entrando */
+      bossFillEl.classList.add("regenerando");
+      if (shieldEl){
+        shieldEl.classList.add("regenfill");
+        shieldEl.style.left = hpPctBoss + "%";
+        shieldEl.style.width = Math.max(1.5,
+          Math.min(100 - hpPctBoss, CAVALEIRO_REGEN_PCT_SEG * 100)) + "%";
+      }
+    } else {
+      bossFillEl.classList.remove("regenerando");
+      /* mecânica de escudo saiu (Avaliar agora é ganho permanente,
+       * não absorção temporária) — faixa zerada fora da regeneração */
+      if (shieldEl){
+        shieldEl.classList.remove("regenfill");
+        shieldEl.style.left = "";
+        shieldEl.style.width = "0%";
+      }
+    }
     var statusEl = document.getElementById("bossStatus");
     if (statusEl){
       var txtStatus = "";
@@ -16685,6 +17100,6 @@ updateHUD();
 updateObjective();
 requestAnimationFrame(frame);
 </script>
-<script src="online.js?v=20261220ab"></script>
+<script src="online.js?v=20261220ac"></script>
 </body>
 </html>

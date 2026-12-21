@@ -7,6 +7,112 @@ mudança, não só o que foi feito.
 
 ---
 
+## 2026-12-20 (parte 27) — Cavaleiro: regeneração, vínculo e chefes controlados
+
+Pedido do Caio logo depois da parte 26: "Pode dar a esse boss poder
+de regeneração". Número escolhido pra ser visível sem virar parede:
+**0,35% da vida máxima por segundo**, com **pausa de 3s** após golpe
+forte (dano final ≥ **2,5% da vida máxima dele** de uma vez) e pausa
+enquanto a **brecha de aprendizado** estiver aberta (a pausa do golpe
+forte só conta depois que a brecha fecha). Cache-bust
+`online.js?v=20261220ac`.
+
+Por que não vira impossível: a vida dele é **46 pancadas boas** da
+ficha de quem entrou, então 0,35%/s equivale a **~0,16 pancada boa
+por segundo**. Quem acerta uma pancada boa a cada 2s ainda tem DPS
+sustentado mais de 3× a regeneração e mata em tempo finito (simulado
+em 4 fichas no `test/cavaleiro.js`); a regeneração pune recuar e
+esperar, não pune lutar. A escala pela ficha não muda.
+
+Visível dos dois lados: **número verde `+N` subindo** uma vez por
+segundo, **faixa verde na ponta da barra** do chefe enquanto regenera,
+status da barra sempre dizendo o estado ("REGENERANDO +X vida/s
+(0,35%/s) — golpe forte pausa 3s", "regeneração pausada Ns — mantém
+a pressão", "pausada pela brecha" ou "pronta"). O tick roda em
+qualquer estado da luta (congelado/atordoado/medo inclusos), nunca
+acima da vida máxima e nunca depois de morto. Livro "O Cavaleiro que
+Aprende" ganhou a página "Ele se regenera" (6 páginas), e o aviso de
+abertura da luta anuncia a regeneração e a pausa.
+
+Replicação: snapshot leva `regenPausaT`/`regenAtiva`/
+`regenPorSegundo`/`regenUltimo`/`regenPulso` dentro de `cav`; o
+convidado (e a sala desta rede, mesmo caminho) vê barra, status e o
+mesmo número verde por pulso, sem simular cura por conta própria.
+
+### Vínculo da ilusão: bater no disfarçado machuca o clonado
+
+Pedido extra do Caio na mesma leva: clonando um jogador do time, quem
+ataca o Cavaleiro disfarçado faz o amigo clonado perder vida também.
+Fração definida: **25% do dano final ecoa** no clonado, com **teto
+de 5% da vida máxima dele por golpe** e **piso de 1 de vida** — o
+vínculo machuca, avisa e nunca mata o amigo de forma injusta ou
+invisível. Solo, ecoa no próprio jogador. Vale pra qualquer autor do
+golpe (jogador ou servo) e também no golpe que derruba o Cavaleiro.
+
+Visível em toda parte: floater "vínculo −N em NOME" no disfarçado e
+"−N vínculo" no clonado, toast "o vínculo da ilusão machuca NOME"
+(com respiro de 4s pra não empilhar), status da barra anunciando
+"vínculo ecoa 25% em NOME (teto 5%/golpe, piso 1)", aviso já na
+entrada da ilusão e página da ilusão no livro atualizada. O eco é
+calculado no host sobre o dano final (depois do aprendizado); clonado
+convidado recebe `acao:"vinculoIlusao"` e aplica local com o piso —
+sala desta rede usa o mesmo caminho — e o snapshot leva
+`vinculoUltimo`/`vinculoPulso`/alvo pro time inteiro ver o eco.
+
+### Ele invoca e controla os outros chefes
+
+Pedido extra do Caio na mesma leva. Desenho pra não virar impossível
+junto com regeneração + ilusão + vínculo + cavalo:
+
+- **Fases telegrafadas, um por vez**: **Gladiador Dourado aos 72%**,
+  **Rei Dragão aos 48%**, **Rei Demônio aos 24%** de vida do
+  Cavaleiro. A Fúria da Noite ficou fora de propósito (o Caio citou
+  os três; um quarto fantoche com stalk invisível empilharia demais).
+  Telegrafe de **1,6s** com círculo no ponto de chegada, nome e alvo
+  anunciados; se ilusão ou cavalo estiverem ativos, a invocação
+  espera a janela limpar — nunca empilha tudo ao mesmo tempo.
+- **Fantoche escalado pela ficha, não o chefe cheio**: vida =
+  soma do dano de quem entrou × **10** (~10 pancadas boas, contra as
+  46 do Cavaleiro), dano = maior vida máxima ÷ **12** (derruba em
+  ~12 golpes), velocidade um pouco menor, habilidades de dano fixo
+  (sopro, voo, chuva, erupção, salto, lanças) escaladas na mesma
+  proporção. Sem Avaliar, sem Rajada, sem chamar minion, sem QTE,
+  sem agarrão, sem escudo do Gladiador.
+- **Ele comanda e paga por isso**: aponta o alvo (último que bateu
+  nele; senão o mais forte da ficha), fios visíveis ligando os dois
+  e rótulo "CONTROLADO PELO CAVALEIRO" com mini-barra. Enquanto
+  comanda, o Cavaleiro **anda a 55% da velocidade, ataca mais
+  devagar, não regenera, não usa ilusão nem chama o cavalo** — a
+  janela de bater nele ou derrubar o fantoche é real.
+- **Sem loot de chefe, sem recrutar**: morto, o fantoche dissolve
+  em névoa com loot pequeno escalado; Levantar Servo não recruta
+  (sem custo). Se ninguém derrubar, o **controle quebra em 50s** e
+  ele dissolve; próxima invocação só depois de **12s** de recarga.
+  A barra do chefe continua sendo a do Cavaleiro o tempo todo.
+
+Replicação: snapshot leva `invocandoTipo`/`controladoTipo`/
+`controladoT`/alvo no `cav` e `controlado`/`controladoNome` no
+inimigo; convidada e sala desta rede veem telegrafe, fios, rótulo e
+morte do fantoche sem splash de chefe (morte/drop vão `boss:false`).
+Livro ganhou a página "Ele comanda os outros chefes" (7 páginas).
+
+Testes: `npm test` inteiro verde (garantias novas em
+`test/cavaleiro.js`: constantes da regeneração, do vínculo e da
+invocação, número verde, faixa da barra, livro, snapshot, dano
+sustentado e teto do eco em 4 fichas, fantoche em 10 pancadas/12
+golpes em 4 fichas). E2E dois jogadores medindo regeneração (taxa,
+número verde no host e na convidada, pausa por golpe forte, pausa na
+brecha e retomada), o eco do vínculo (host bate no disfarçado
+clonando a convidada e a vida dela cai o eco medido, teto e piso
+provados; solo ecoa no próprio jogador) e a invocação (telegrafe,
+Gladiador controlado escalado, barra segue do Cavaleiro,
+regeneração pausada comandando, matar o fantoche sem cadáver/loot de
+chefe, convidada vendo tudo) — ver relatório da leva.
+Balanceamento fino segue sendo playtest do Caio: 0,35%/s, 25% e as
+10 pancadas do fantoche são constantes nomeadas.
+
+---
+
 ## 2026-12-20 (parte 26) — Cavaleiro das Trevas: o boss que escala pela ficha e aprende
 
 Pedido do Caio: um boss **sempre difícil, nunca impossível**, em qualquer

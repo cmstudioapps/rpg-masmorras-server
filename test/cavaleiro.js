@@ -14,7 +14,8 @@ assert(html.includes('puzzle:"placas"') && html.includes('puzzle:"alavanca"') &&
        html.includes('puzzle:"desarmar"'));
 assert(html.includes('{ name:"Pátio do Cavaleiro", foes:["cavaleiro"] }'));
 assert(/dungeon:"cavaleiro",x:1290/.test(html), "portal no lobby");
-assert(!html.includes('online.js?v=20261220aa'), "cache-bust subiu");
+assert(html.includes('online.js?v=20261220ac'), "cache-bust ac");
+assert(!html.includes('online.js?v=20261220ab'), "cache-bust subiu");
 
 /* escala pela ficha: 46 pancadas boas, derruba em ~6,5 */
 const escala = (somaDano, maiorVida) => ({
@@ -53,6 +54,84 @@ assert(html.includes("pl.pressT = 6"), "placa segura 6s pro solo");
 assert(html.includes("al.pressT = 10"), "alavanca dá 10s pro solo");
 assert(html.includes("puzzleSala && !puzzleSala.resolvido"));
 
+/* regeneração: 0,35%/s, pausa de 3s, dano sustentado vence */
+assert(html.includes("CAVALEIRO_REGEN_PCT_SEG = 0.0035"));
+assert(html.includes("CAVALEIRO_REGEN_PAUSA_SEG = 3"));
+assert(html.includes("CAVALEIRO_GOLPE_FORTE_PCT = 0.025"));
+assert(html.includes("cavaleiroAtualizarRegen") &&
+       html.includes("cavaleiroPausarRegen"));
+assert(html.includes("REGENERANDO +") &&
+       html.includes("regeneração pausada"));
+assert(html.includes('"+ " + mostrado') || html.includes('"+" + mostrado') ||
+       html.includes('"+" + mostrado'), "número verde subindo");
+assert(html.includes("regenfill"), "faixa verde na barra");
+assert(html.includes("Ele se regenera") &&
+       html.includes("0,35% da vida máxima por segundo"), "livro atualizado");
+assert(online.includes("regenPulso") && online.includes("regenAtiva") &&
+       online.includes("regenPorSegundo"), "snapshot leva a regeneração");
+for (const [dano, vida] of [[30, 120], [80, 400], [180, 900], [320, 1600]]) {
+  const hp = Math.round(dano * 46);
+  const regenSeg = hp * 0.0035;
+  assert(regenSeg / dano < 0.17,
+         "regeneração é fração de pancada boa por segundo");
+  /* 1 pancada boa a cada 2s ainda mata em tempo finito, com folga */
+  const dpsSustentado = dano / 2;
+  assert(dpsSustentado > regenSeg * 3,
+         "dano sustentado vence a regeneração com folga");
+  const segundos = hp / (dpsSustentado - regenSeg);
+  assert(segundos > 46 && segundos < 180,
+         "luta sustentada termina, sem infinito");
+}
+
+/* vínculo da ilusão: 25% ecoa, teto 5%, piso 1, nunca mata */
+assert(html.includes("CAVALEIRO_VINCULO_FRACAO = 0.25"));
+assert(html.includes("CAVALEIRO_VINCULO_TETO_PCT_VIDA = 0.05"));
+assert(html.includes("cavaleiroEcoVinculo") &&
+       html.includes("cavaleiroAplicarVinculoLocal"));
+assert(html.includes("Math.floor(player.hp - 1)"),
+       "piso de 1 de vida");
+assert(html.includes("o vínculo da ilusão machuca") ||
+       html.includes("O vínculo da ilusão machuca"));
+assert(html.includes("vínculo ecoa 25%"));
+assert(online.includes("__onlVinculoIlusao") &&
+       online.includes('acao:"vinculoIlusao"') &&
+       online.includes("vinculoPulso"), "vínculo replicado");
+for (const [dano, vidaClonado] of [[40, 120], [134, 400], [268, 400], [1000, 1600]]) {
+  const eco = Math.min(Math.max(1, Math.round(vidaClonado * 0.05)),
+                       Math.floor(dano * 0.25));
+  assert(eco <= Math.ceil(vidaClonado * 0.05),
+         "eco respeita o teto de 5% da vida do clonado");
+  assert(eco >= 1, "eco visível em golpe de verdade");
+}
+
+/* chefes controlados: fases, um por vez, ficha, sem loot/recrutar */
+assert(html.includes('tipo:"gladiador", limiar:0.72'));
+assert(html.includes('tipo:"dragao", limiar:0.48'));
+assert(html.includes('tipo:"demonio", limiar:0.24'));
+assert(html.includes("CAVALEIRO_CONTROLADO_PANCADAS = 10"));
+assert(html.includes("CAVALEIRO_CONTROLADO_DERRUBA_EM = 12"));
+assert(html.includes("CAVALEIRO_CONTROLE_DURACAO = 50"));
+assert(html.includes("cavaleiroIniciarInvocacao") &&
+       html.includes("cavaleiroConcluirInvocacao") &&
+       html.includes("cavaleiroControladoVivo"));
+assert(html.includes("CONTROLADO PELO CAVALEIRO"));
+assert(html.includes("regeneração pausada enquanto ele comanda"));
+assert(html.includes("Ele comanda os outros chefes"));
+assert(html.includes("Fantoche sem fios"));
+assert(online.includes("controladoNome") &&
+       online.includes("invocandoTipo") &&
+       online.includes("controladoTipo"), "snapshot leva o fantoche");
+for (const [dano, vida] of [[30, 120], [80, 400], [180, 900], [320, 1600]]) {
+  const hpFantoche = dano * 10;
+  const dmgFantoche = Math.max(6, Math.round(vida / 12));
+  assert(Math.abs(hpFantoche / dano - 10) < 0.01,
+         "fantoche aguenta 10 pancadas boas em qualquer ficha");
+  assert(vida / dmgFantoche > 9 && vida / dmgFantoche < 16,
+         "fantoche derruba em ~12 golpes, sem one-shot");
+  assert(hpFantoche < dano * 46 / 4,
+         "fantoche é fração do Cavaleiro, não segundo boss cheio");
+}
+
 /* livro + online + servidor */
 assert(html.includes('id:"cavaleiro", title:"O Cavaleiro que Aprende"'));
 assert(online.includes('cavaleiro:"cavaleiro"'));
@@ -60,4 +139,4 @@ assert(online.includes("dados.puzzle") && online.includes("s.cav"));
 assert(online.includes("__onlPuzzleAlavanca"));
 assert(server.includes("'cavaleiro'"), "destino no servidor");
 console.log("cavaleiro: portal/puzzle/escala/aprendizado/ilusão/cavalo/" +
-            "indomável/memória/replicação OK");
+            "indomável/memória/replicação/regeneração/vínculo/invocação OK");

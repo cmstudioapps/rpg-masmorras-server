@@ -569,6 +569,15 @@ window.__onlPuzzleAlavanca = function(idx){
     dados:{ cena:scene, sala:roomIdx, alavanca:idx } });
   return true;
 };
+window.__onlVinculoIlusao = function(token, eco, nome, x, y){
+  if (!onlHostAtivo() || !token || token === "local") return false;
+  onlEnviar({ type:"acao", acao:"vinculoIlusao",
+    dados:{ cena:scene, sala:roomIdx, alvoToken:token,
+            quantidade:Math.max(1, Math.round(eco || 1)),
+            nome:String(nome || "Recruta").slice(0, 24),
+            x:onlR1(x || 0), y:onlR1(y || 0) } });
+  return true;
+};
 window.__onlRajadaRei = function(e, raio){
   if (!onlHostAtivo()) return;
   onlEnviar({ type:"acao", acao:"rajadaRei",
@@ -4562,6 +4571,8 @@ function onlSerializarInimigo(e, idx){
     fearT:onlR1(e.fearT || 0), phase:e.phase || 0,
     seated:onlR1(e.seated || 0),
     reiNivel:e.reiNivel || 0, dmg:Math.round(e.dmg || 0),
+    controlado:!!e.controlado,
+    controladoNome:e.controlado ? String(e.name || "").slice(0, 48) : "",
     avaliacaoUsos:e.avaliacaoUsos || 0,
     avaliacaoLiberados:e.avaliacaoLiberados || 1,
     pressaoNivel:e.pressaoNivel || 0,
@@ -4578,9 +4589,25 @@ function onlSerializarInimigo(e, idx){
       jogadores:e.cav.jogadores || 1,
       aprendido:e.cav.aprendido || {},
       brechaT:onlR1(Math.max(0, e.cav.brechaT || 0)),
+      regenPausaT:onlR1(Math.max(0, e.cav.regenPausaT || 0)),
+      regenAtiva:!!e.cav.regenAtiva,
+      regenPorSegundo:Math.round(e.cav.regenPorSegundo || 0),
+      regenUltimo:Math.round(e.cav.regenUltimo || 0),
+      regenPulso:e.cav.regenPulso || 0,
+      vinculoUltimo:Math.round(e.cav.vinculoUltimo || 0),
+      vinculoPulso:e.cav.vinculoPulso || 0,
+      vinculoAlvoNome:String(e.cav.vinculoAlvoNome || "").slice(0, 24),
+      vinculoAlvoToken:String(e.cav.vinculoAlvoToken || "").slice(0, 40),
+      invocacoes:e.cav.invocacoes || 0,
+      invocandoTipo:e.cav.invocandoTipo || "",
+      controladoTipo:e.cav.controladoTipo || "",
+      controladoT:onlR1(Math.max(0, e.cav.controladoT || 0)),
+      controladoAlvoNome:String(e.cav.controladoAlvoNome || "").slice(0, 24),
       cavalo:e.cav.cavalo || "",
       ilusao:e.cav.ilusao ? {
         nome:String(e.cav.ilusao.nome || "").slice(0, 24),
+        token:String(e.cav.ilusao.token || "").slice(0, 40),
+        vidaMax:Math.round(e.cav.ilusao.vidaMax || 120),
         skin:e.cav.ilusao.skin || "padrao",
         arma:e.cav.ilusao.arma || "treino",
         nivel:e.cav.ilusao.nivel || 1,
@@ -4662,7 +4689,7 @@ function onlEnviarSnapshot(){
       return { type:c.type, x:onlR1(c.x), y:onlR1(c.y), r:c.r,
                boss:!!c.boss, face:Math.round((c.face||0)*1000)/1000,
                reiNivel:c.reiNivel || 0,
-               indomavel:!!c.indomavel,
+               indomavel:!!c.indomavel, controlado:!!c.controlado,
                t:onlR1(c.t || 30) };
     });
   }
@@ -4711,6 +4738,8 @@ function onlNovoInimigoRemoto(s){
     grabCd:0, qteCd:0, vulnerableT:0,
     introY:s.introY || 0, swingT:s.swingT || 0, hopT:0,
     seated:s.seated || 0, reiNivel:s.reiNivel || 0,
+    controlado:!!s.controlado,
+    name:s.controlado && s.controladoNome ? s.controladoNome : base.name,
     avaliacao:s.avaliacao || null, dmgBase:s.dmg || base.dmg,
     avaliacaoUsos:s.avaliacaoUsos || 0,
     avaliacaoLiberados:s.avaliacaoLiberados || 1,
@@ -4766,6 +4795,8 @@ function onlAplicarSnapshot(msg){
     e.onlUltimaAmostraX = s.x; e.onlUltimaAmostraY = s.y;
     e.onlUltimoEm = dados.em || Date.now();
     e.face = s.face; e.walk = s.walk; e.t = s.t;
+    e.controlado = !!s.controlado;
+    if (s.controlado && s.controladoNome) e.name = s.controladoNome;
     e.hp = s.hp; e.maxHp = s.maxHp; e.r = s.r || e.r;
     e.state = s.state; e.stateT = s.stateT;
     e.alpha = s.alpha == null ? 1 : s.alpha;
@@ -4823,6 +4854,12 @@ function onlAplicarSnapshot(msg){
         onlToast("O Cavaleiro aprendeu teu estilo, recruta — repetir " +
           "o mesmo golpe entra cada vez menos. Troca de estratégia: " +
           "brecha de +30% aberta.", "#8fe3ff");
+      if (!cavAntes.invocandoTipo && e.cav.invocandoTipo)
+        onlToast("O Cavaleiro invoca um chefe controlado, recruta — " +
+          "um por vez, escalado pela ficha. Enquanto comanda, ele " +
+          "não regenera.", "#8fe3ff");
+      if (cavAntes.controladoTipo && !e.cav.controladoTipo && !e.dead)
+        onlToast("O fantoche caiu ou o controle quebrou, recruta.", "#8fe3ff");
       if (!cavAntes.ilusao && e.cav.ilusao)
         onlToast("ILUSÃO: um " + e.cav.ilusao.nome + " a mais na sala, " +
           "recruta. O falso luta igual a ele — descobre pelo " +
@@ -4832,12 +4869,34 @@ function onlAplicarSnapshot(msg){
           "vem aí. Bate até derrubar da sela.", "#d9c2ff");
       if (cavAntes.cavalo === "montado" && !e.cav.cavalo && !e.dead)
         onlToast("Derrubado da sela! Janela aberta, recruta.", "#ffd23e");
+      /* regeneração: mesmo número verde que o host vê, uma vez por
+       * pulso do snapshot (sala desta rede usa o mesmo caminho) */
+      if ((e.cav.regenPulso || 0) > (cavAntes.regenPulso || 0) &&
+          e.cav.regenUltimo > 0 && !e.dead &&
+          typeof floater === "function")
+        floater(e.x, e.y - e.r - 34, "+" + e.cav.regenUltimo,
+                "#7ee787", 19);
+      if ((e.cav.vinculoPulso || 0) > (cavAntes.vinculoPulso || 0) &&
+          e.cav.vinculoUltimo > 0 && !e.dead &&
+          typeof floater === "function"){
+        floater(e.x, e.y - e.r - 58,
+          "vínculo -" + e.cav.vinculoUltimo + " em " +
+          (e.cav.vinculoAlvoNome || "Recruta"), "#ff9db0", 19);
+        if (e.cav.vinculoAlvoToken !== onlToken)
+          onlToast("O vínculo da ilusão machuca " +
+            (e.cav.vinculoAlvoNome || "Recruta") + ", recruta: 25% do " +
+            "dano no disfarçado ecoa nele (teto de 5%/golpe, piso " +
+            "de 1 — não mata).", "#ff9db0");
+      }
     }
     if (estavaVivo && e.dead) onlCelebrarMorteRemota(idx, e);
   });
   if (enemies.length > lista.length) enemies.length = lista.length;
   bossRef = null;
-  enemies.forEach(function(e){ if (e.boss) bossRef = e; });
+  enemies.forEach(function(e){
+    if (e.boss && !e.controlado &&
+        (!bossRef || e.type === "cavaleiro")) bossRef = e;
+  });
   doorOpen = !!dados.porta;
   if (dados.puzzle && typeof puzzleSala !== "undefined" && puzzleSala &&
       dados.puzzle.tipo === puzzleSala.tipo){
@@ -4898,7 +4957,7 @@ function onlAplicarSnapshot(msg){
     }).map(function(c){
       return { type:c.type, x:c.x, y:c.y, r:c.r, boss:!!c.boss,
                reiNivel:c.reiNivel || undefined,
-               indomavel:!!c.indomavel,
+               indomavel:!!c.indomavel, controlado:!!c.controlado,
                t:c.t || 30, face:c.face || 0 };
     });
     corpses = permanentes.concat(remotos);
@@ -4942,7 +5001,7 @@ function onlCelebrarMorteRemota(idx, e){
   soulParticles(e.x, e.y, "#b78cff", e.boss ? 44 : 14);
   ringFx(e.x, e.y, e.boss ? 240 : 76,
     DUNGEONS[scene] ? DUNGEONS[scene].portal : "#cfc4a4", e.boss ? 0.9 : 0.45);
-  if (e.boss){
+  if (e.boss && !e.controlado){
     screenFlash("#ffffff", 0.5);
     shake = Math.max(shake, 15);
     bossKills[scene] = (bossKills[scene] || 0) + 1;
@@ -5222,6 +5281,16 @@ function onlAcaoRemota(msg){
     }
     return;
   }
+  if (msg.acao === "vinculoIlusao"){
+    if (dados.cena !== scene || dados.sala !== roomIdx) return;
+    if (dados.alvoToken && dados.alvoToken !== onlToken) return;
+    if (typeof cavaleiroAplicarVinculoLocal === "function")
+      cavaleiroAplicarVinculoLocal(
+        onlClamp(Math.round(onlNum(dados.quantidade, 1)), 1, 9999),
+        String(dados.nome || player.name).slice(0, 24), true);
+    onlEnviarPresenca(true);
+    return;
+  }
   if (msg.acao === "rajadaRei"){
     if (dados.cena !== scene || dados.sala !== roomIdx) return;
     var rx = onlNum(dados.x, player.x), ry = onlNum(dados.y, player.y);
@@ -5480,11 +5549,13 @@ killEnemy = function(e){
   if (eraHost && idx >= 0){
     onlEnviar({ type:"inimigoMorto", inimigoId:idx,
       dados:{ idx:idx, type:e.type, x:onlR1(e.x), y:onlR1(e.y),
-              boss:!!e.boss, cena:scene, sala:roomIdx } });
+              boss:!!e.boss && !e.controlado, controlado:!!e.controlado,
+              cena:scene, sala:roomIdx } });
     onlEnviar({ type:"drop",
       drop:{ type:e.type, x:onlR1(e.x), y:onlR1(e.y), boss:!!e.boss },
       dados:{ idx:idx, type:e.type, x:onlR1(e.x), y:onlR1(e.y),
-              boss:!!e.boss, xp:e.xp, gold:e.gold,
+              boss:!!e.boss && !e.controlado, controlado:!!e.controlado,
+              xp:e.xp, gold:e.gold,
               cena:scene, sala:roomIdx } });
     onlEnviarSnapshot();
   }
