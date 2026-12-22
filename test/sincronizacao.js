@@ -78,6 +78,25 @@ const perfil = ouro => ({ 'rpg-masmorras-conta-v1': JSON.stringify({ ouro }) });
       { session: 'token-inventado' });
     assert(semToken.status === 401, 'token inventado não lê perfil');
 
+    // regressão catastrófica (Caio, 2026-12-22): perfil grande de verdade
+    // não cai pra um minúsculo mesmo com o CAS batendo — bug real que
+    // derrubou uma conta de nível 448 pra nível 1 sem deixar rastro
+    const perfilGrande = ouro => ({ 'rpg-masmorras-conta-v1':
+      JSON.stringify({ ouro, recheio: 'x'.repeat(1200) }) });
+    await pedir(G, 'PUT', '/api/perfil',
+      { session: cad.dados.session, corpo: { perfil: perfilGrande(500) } });
+    const antesRegressao = await pedir(G, 'GET', '/api/sync/perfil',
+      { session: autorizar.dados.token });
+    const regressao = await pedir(G, 'PUT', '/api/sync/perfil',
+      { session: autorizar.dados.token,
+        corpo: { perfil: perfil(1), baseHash: antesRegressao.dados.hash } });
+    assert(regressao.status === 409 && regressao.dados.erro === 'regressao-suspeita',
+      'PUT com regressão catastrófica é recusado mesmo com CAS batendo');
+    const depoisRegressao = await pedir(G, 'GET', '/api/sync/perfil',
+      { session: autorizar.dados.token });
+    assert(JSON.parse(depoisRegressao.dados.perfil['rpg-masmorras-conta-v1']).ouro === 500,
+      'perfil grande continua intacto depois da recusa');
+
     console.log('sincronizacao: tudo verde');
   } finally {
     await global.parar().catch(() => {}); await local.parar().catch(() => {});
