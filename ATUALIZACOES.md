@@ -7,6 +7,54 @@ mudança, não só o que foi feito.
 
 ---
 
+## 2026-12-22 (parte 43) — Duas ordens novas: Proteger um aliado do time e Evitar inimigos a todo custo
+
+**Proteger um aliado do time** (Caio: "adiciona nova ordem, proteger
+time, ao selecionar a ordem os servos esperam o jogador clicar no
+amigo q quer proteger... os servos abandonam ele até a próxima ordem e
+ficam de guarda ao redor do amigo escolhido. se só tem 1 amigo no time
+nem precisa selecionar. e os servos atacam qualquer inimigo por
+perto"). Liga a ordem e:
+- **0 aliados no time agora**: avisa e desliga a ordem sozinha (não
+  tem quem proteger).
+- **1 aliado**: seleciona ele sozinho, sem perguntar.
+- **2+ aliados**: abre um painel pra escolher (botão grande por nome)
+  — funciona igual a toque, clique de mouse, Tab+Enter de teclado e
+  D-pad+confirmar de controle, porque é o MESMO sistema de botão/painel
+  que toda outra escolha do jogo já usa (Mesa de Guerra, Esquadrão
+  etc.), em vez de detectar clique/toque em cima do personagem no
+  mundo — essa segunda forma pediria um caminho de seleção TOTALMENTE
+  separado só pra quem joga sem mouse/toque (teclado/controle sem
+  cursor), então ficou de fora por ora; dá pra revisitar se o Caio
+  quiser a seleção em cima do personagem de verdade.
+
+Uma vez escolhido, os servos abandonam o dono de verdade: formação vira
+um anel em volta do aliado (não do dono), a escolha de alvo usa a
+distância até o ALIADO em vez do dono (sem freio de distância — "ataca
+qualquer inimigo por perto"), a coleira anti-perdido passa a rondar o
+aliado, e nenhuma emergência de resgate/defesa do DONO (agarrão, vida
+baixa, bloquear magia) se aplica mais enquanto a ordem estiver ligada.
+Usa a mesma ponte online (`window.__onlJogadoresNaLuta`) que já
+alimenta a ficha de avaliação do Cavaleiro das Trevas — zero protocolo
+novo.
+
+**Evitar inimigos a todo custo** (Caio: "colca uma ordem de evitar
+inimigos a todo custo. eles ate abandonam o jogador e ficam só
+evitando se encontrar com inimigos tentando ficar o mais distante
+possivel até a proxima ordem"). Nenhum alvo é escolhido (nem magia é
+conjurada), a coleira de distância não vale, e o movimento vira fuga
+pura: foge de quem estiver mais perto tentando ficar o mais longe
+possível; sem ninguém por perto, fica parado. Pedido explícito pra
+cobrir também a arena de duelo ("toda essa inteligencia de ordens tem
+q funcionar n só nas masmoraas mas na arena de duelo tbm") —
+`pickDuelServantTarget` (a IA separada da arena) recebeu o mesmo
+bloqueio.
+
+Ambas as ordens entram no grupo "Formação"/"Sobrevivência" e conflitam
+com o que não faz mais sentido junto (Proteger aliado desliga Ficar
+colado/Espalhar/Avançar; Evitar desliga Recuar com vida baixa/Nunca
+recuar). `test/servos-ia.js` cobre as duas.
+
 ## 2026-12-22 (parte 42) — Roda de ordens no controle: só girar abre e mira, clique confirma e fecha
 
 Refinamento sobre o gesto de controle da parte 40/41 (que já tinha

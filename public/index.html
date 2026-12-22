@@ -2179,15 +2179,23 @@ var ARMY_ORDER_DEFS = [
   { id:"finishLow", group:"Alvo", label:"Finalizar inimigo com pouca vida",
     desc:"Fecha quem tá quase caindo em vez de trocar de alvo." },
   { id:"close", group:"Formação", label:"Ficar colado no jogador",
-    desc:"Formação fechada, escudo vivo ao redor do dono.", conflicts:["spread","advance"] },
+    desc:"Formação fechada, escudo vivo ao redor do dono.", conflicts:["spread","advance","protectAlly"] },
   { id:"spread", group:"Formação", label:"Espalhar e cercar",
-    desc:"Abre o cerco ao redor, cobrindo os lados.", conflicts:["close","advance"] },
+    desc:"Abre o cerco ao redor, cobrindo os lados.", conflicts:["close","advance","protectAlly"] },
   { id:"advance", group:"Formação", label:"Avançar na frente abrindo caminho",
-    desc:"Vai na frente do jogador, na direção que ele olha.", conflicts:["close","spread"] },
+    desc:"Vai na frente do jogador, na direção que ele olha.", conflicts:["close","spread","protectAlly"] },
+  { id:"protectAlly", group:"Formação",
+    label:"Proteger um aliado do time (abandona você)",
+    desc:"Escolhe um aliado do time pra escoltar: os servos deixam de defender " +
+      "você e ficam de guarda ao redor dele, atacando qualquer inimigo por perto.",
+    conflicts:["close","spread","advance"] },
   { id:"retreatLow", group:"Sobrevivência", label:"Recuar com a própria vida baixa",
-    desc:"Volta pro jogador pra não cair à toa.", conflicts:["neverRetreat"] },
+    desc:"Volta pro jogador pra não cair à toa.", conflicts:["neverRetreat","avoidEnemies"] },
   { id:"neverRetreat", group:"Sobrevivência", label:"Nunca recuar, lutar até cair",
-    desc:"Sem recuo. Morte na masmorra é permanente, então pensa bem.", conflicts:["retreatLow"] },
+    desc:"Sem recuo. Morte na masmorra é permanente, então pensa bem.", conflicts:["retreatLow","avoidEnemies"] },
+  { id:"avoidEnemies", group:"Sobrevivência", label:"Evitar inimigos a todo custo",
+    desc:"Abandona você e foge de qualquer inimigo, tentando ficar o mais longe " +
+      "possível, sem lutar — até a próxima ordem.", conflicts:["retreatLow","neverRetreat"] },
   { id:"healPlayer", group:"Magia", label:"Curar o jogador se tiver Cura Vital",
     desc:"Servo com Cura Vital equipada cura o dono quando a vida cai." },
   { id:"magicAsap", group:"Magia", label:"Usar magia assim que der",
@@ -2239,6 +2247,67 @@ function setArmyOrder(id, on){
     (def && def.conflicts || []).forEach(function(c){ armyOrders[c] = false; });
   }
   saveArmyOrders();
+}
+/* Proteger um aliado do time (Caio, 2026-12-22): os servos abandonam o
+ * dono e ficam de guarda ao redor de quem for escolhido, atacando
+ * qualquer inimigo por perto. "Aliado" só existe em jogo online — a
+ * mesma ponte que já existe pra ficha do Cavaleiro (window.__onlJogadoresNaLuta,
+ * posição ao vivo de quem está na mesma sala) é reaproveitada aqui. */
+var protectAllyToken = null;
+function aliadosDoTime(){
+  return (typeof window !== "undefined" && window.__onlJogadoresNaLuta)
+    ? window.__onlJogadoresNaLuta().filter(function(c){ return c.token !== "local"; })
+    : [];
+}
+function protegidoAtual(){
+  if (!protectAllyToken) return null;
+  return aliadosDoTime().filter(function(c){ return c.token === protectAllyToken; })[0] || null;
+}
+/* devolve true quando abriu um painel próprio de escolha — quem chamou
+ * não deve re-renderizar outro painel por cima dele nesse quadro */
+function alternarOrdemProtegerAliado(ligar){
+  if (!ligar){ protectAllyToken = null; return false; }
+  var aliados = aliadosDoTime();
+  if (!aliados.length){
+    armyOrders.protectAlly = false; saveArmyOrders();
+    toast("Sem aliado do time por perto agora, recruta — a ordem não tem quem proteger.", "#ffb03a");
+    return false;
+  }
+  if (aliados.length === 1){
+    protectAllyToken = aliados[0].token;
+    toast("Servos protegendo " + aliados[0].nome + " agora, recruta.", "#8fe3ff");
+    return false;
+  }
+  abrirEscolhaDeAliado(aliados);
+  return true;
+}
+function abrirEscolhaDeAliado(aliados){
+  state = "panel";
+  showPanel(
+    "<h2>Proteger qual aliado?</h2>" +
+    "<p>Os servos abandonam você e ficam de guarda ao redor de quem você " +
+    "escolher, atacando qualquer inimigo por perto.</p>" +
+    '<div class="btn-row" style="flex-direction:column;align-items:stretch;gap:10px">' +
+    aliados.map(function(a){
+      return '<button type="button" class="big-btn" data-proteger="' +
+        esc(a.token) + '">' + esc(a.nome) + "</button>";
+    }).join("") +
+    '<button type="button" class="ghost-btn" id="protegerCancelar">' +
+    "Cancelar (desliga a ordem)</button></div>", true);
+  overlayPanel.querySelectorAll("[data-proteger]").forEach(function(btn){
+    btn.addEventListener("click", function(){
+      var token = btn.getAttribute("data-proteger");
+      var alvo = aliados.filter(function(a){ return a.token === token; })[0];
+      protectAllyToken = token;
+      hidePanel(); state = "playing";
+      toast("Servos protegendo " + (alvo ? alvo.nome : "aliado") + " agora, recruta.", "#8fe3ff");
+    });
+  });
+  var cancelBtn = document.getElementById("protegerCancelar");
+  if (cancelBtn) cancelBtn.addEventListener("click", function(){
+    armyOrders.protectAlly = false; saveArmyOrders();
+    hidePanel(); state = "playing";
+  });
 }
 
 var deathChests = []; /* {dungeon, room, x, y, gold, mats, potions} */
@@ -6184,6 +6253,10 @@ function openArmyCommand(selectedId, returnTo){
         saveServants();
       } else {
         setArmyOrder(id, !armyOrders[id]);
+        if (id === "protectAlly" && alternarOrdemProtegerAliado(armyOrders.protectAlly)){
+          SFX.ui();
+          return; /* o painel de escolha de aliado assumiu a tela */
+        }
       }
       SFX.ui();
       openArmyCommand(commandSelected, commandReturn);
@@ -11648,6 +11721,22 @@ function hurtServant(s, dmg, fromX, fromY, attacker){
 }
 function servantSpellSlots(s){ return (s.spellLevel || 1) >= 3 ? 2 : 1; }
 function servantFormationPoint(s, idx){
+  if (servantOrderOn(s, "protectAlly")){
+    var alvoProtegido = protegidoAtual();
+    if (alvoProtegido){
+      /* mesmo anel do "Espalhar e cercar", só que em volta do aliado
+       * escolhido em vez do dono — não dá pra usar player.face (o
+       * protocolo não manda a direção de quem o aliado olha), então o
+       * ângulo varia só pela semente de cada servo */
+      var ringP = Math.floor(Math.sqrt(idx));
+      var inRingP = idx - ringP * ringP;
+      var ringSizeP = (ringP + 1) * (ringP + 1) - ringP * ringP;
+      var saP = (inRingP / Math.max(1, ringSizeP)) * TAU + ringP * 0.7 + s.seed;
+      var radiusP = 86 + ringP * 50;
+      return { x:alvoProtegido.x + Math.cos(saP) * radiusP,
+               y:alvoProtegido.y + Math.sin(saP) * radiusP * 0.72 };
+    }
+  }
   if (servantOrderOn(s, "close")){
     var ca = player.face + Math.PI + (idx - (servants.length - 1) / 2) * 0.62;
     return { x:player.x + Math.cos(ca) * 58, y:player.y + Math.sin(ca) * 42 + 10 };
@@ -11690,6 +11779,11 @@ function servantAlert(s, text){
  * Formação "colado" continua valendo: só engaja quem chegar perto do
  * dono (escudo vivo), salvo aggro. */
 function pickDuelServantTarget(s, alive){
+  /* Evitar inimigos a todo custo também vale na arena de duelo (Caio,
+   * 2026-12-22: "toda essa inteligencia de ordens tem q funcionar n só
+   * nas masmorras mas na arena de duelo tbm") — nenhum alvo, nenhuma
+   * luta, só fuga (ver updateServants). */
+  if (servantOrderOn(s, "avoidEnemies")){ s.alvoAtual = null; return null; }
   var playerLow = player.hp < player.maxHp * 0.35;
   var defendendo = playerLow && servantOrderOn(s, "defendLow");
   var colado = servantOrderOn(s, "close");
@@ -11740,11 +11834,18 @@ function pickServantTarget(s){
   var alive = aliveEnemies();
   if (!alive.length){ s.alvoAtual = null; return null; }
   if (scene === "duelo") return pickDuelServantTarget(s, alive);
-  if (grab && servantOrderOn(s, "freeGrab")) return grab.enemy;
-  var playerLow = player.hp < player.maxHp * 0.35;
+  if (servantOrderOn(s, "avoidEnemies")){ s.alvoAtual = null; return null; }
+  /* protegendo um aliado: o servo abandona o dono de verdade — nada de
+   * resgate de agarrão nem defesa de vida baixa do dono, o "quem eu
+   * defendo" vira o aliado, e qualquer inimigo perto dele é alvo
+   * válido sem freio de distância (Caio, 2026-12-22). */
+  var protegendoAliado = servantOrderOn(s, "protectAlly") && !!protegidoAtual();
+  if (!protegendoAliado && grab && servantOrderOn(s, "freeGrab")) return grab.enemy;
+  var guardAlvo = protegendoAliado ? protegidoAtual() : player;
+  var playerLow = !protegendoAliado && player.hp < player.maxHp * 0.35;
   var best = null, bestScore = 1e9;
   alive.forEach(function(e){
-    var score = dist(s, e) + dist(e, player) * 0.35;
+    var score = dist(s, e) + dist(e, guardAlvo) * 0.35;
     if (s.aggro === e) score -= 260;
     if (servantOrderOn(s, "focusBoss")){
       if (e.boss) score -= 1100;
@@ -11758,21 +11859,23 @@ function pickServantTarget(s){
       if (dist(e, player) > 310 && s.aggro !== e) score += 5000;
       else score -= 520;
     }
-    if (grab && e === grab.enemy) score -= 700;
+    if (!protegendoAliado && grab && e === grab.enemy) score -= 700;
     if (score < bestScore){ bestScore = score; best = e; }
   });
   if (!best) return null;
   /* limite de distância pra pegar alvo novo é só freio de segurança
    * padrão (não vira babá sozinho correndo atrás de tudo longe) — o
-   * jogador que pede ordem agressiva (Avançar/Nunca recuar) sabe o que
-   * quer e não deveria ter o servo recusando o alvo só por estar longe
-   * (Caio, 2026-12-22: "se o jogador quer que eles ataquem não tem por
-   * que ter limite de distância"). */
-  var urgent = (grab && best === grab.enemy) ||
+   * jogador que pede ordem agressiva (Avançar/Nunca recuar/Proteger
+   * aliado) sabe o que quer e não deveria ter o servo recusando o alvo
+   * só por estar longe (Caio, 2026-12-22: "se o jogador quer que eles
+   * ataquem não tem por que ter limite de distância" / "os servos
+   * atacam qualquer inimigo por perto" do aliado protegido). */
+  var urgent = (!protegendoAliado && grab && best === grab.enemy) ||
     (playerLow && servantOrderOn(s, "defendLow")) ||
     (servantOrderOn(s, "focusBoss") && best.boss) ||
-    servantOrderOn(s, "advance") || servantOrderOn(s, "neverRetreat");
-  if (!urgent && dist(best, player) > 470 && dist(s, player) > 210 &&
+    servantOrderOn(s, "advance") || servantOrderOn(s, "neverRetreat") ||
+    protegendoAliado;
+  if (!urgent && dist(best, guardAlvo) > 470 && dist(s, guardAlvo) > 210 &&
       s.aggro !== best) return null;
   return best;
 }
@@ -11984,13 +12087,25 @@ function updateServants(dt){
      * sala tem parede própria que já limita até onde dá pra ir. Travar
      * (pathing falhou) continua puxando de volta mesmo com alvo —
      * travado é travado, não interessa o que ele tava perseguindo. */
+    /* protegendo um aliado: a coleira passa a rondar a POSIÇÃO do
+     * aliado, não a do dono — senão o servo seria puxado de volta pro
+     * dono bem no meio do trabalho que acabou de ganhar permissão pra
+     * fazer sem freio de distância (Caio, 2026-12-22). */
+    var protegendoAliadoLeash = servantOrderOn(s, "protectAlly") && protegidoAtual();
+    /* Evitar inimigos a todo custo (Caio, 2026-12-22): também abandona
+     * o dono de verdade — a coleira de distância não vale pra quem tá
+     * só tentando ficar longe de tudo de propósito. */
+    var evitandoInimigos = servantOrderOn(s, "avoidEnemies");
+    var guardAlvoLeash = protegendoAliadoLeash || player;
     var servoPerseguindoDeVerdade = !!(s.aggro && !s.aggro.dead) && (s.stuckT || 0) <= 2.2;
+    var leashSuspensa = evitandoInimigos || servoPerseguindoDeVerdade;
     if (scene !== "duelo" &&
-        ((!servoPerseguindoDeVerdade && dist(s, player) > 560) ||
-         ((s.stuckT || 0) > 2.2 && dist(s, player) > 240))){
-      var ta = player.face + Math.PI + (idx - (servants.length - 1) / 2) * 0.8;
-      var tp = nearestSafePoint(s, player.x + Math.cos(ta) * 62,
-                                   player.y + Math.sin(ta) * 44 + 16);
+        ((!leashSuspensa && dist(s, guardAlvoLeash) > 560) ||
+         ((s.stuckT || 0) > 2.2 && dist(s, guardAlvoLeash) > 240))){
+      var ta = (guardAlvoLeash.face || player.face) + Math.PI +
+        (idx - (servants.length - 1) / 2) * 0.8;
+      var tp = nearestSafePoint(s, guardAlvoLeash.x + Math.cos(ta) * 62,
+                                   guardAlvoLeash.y + Math.sin(ta) * 44 + 16);
       s.x = tp.x; s.y = tp.y;
       s.kx = 0; s.ky = 0; s.aggro = null; s.stuckT = 0; s.detourT = 0;
       servantPortalFx(s);
@@ -12004,12 +12119,16 @@ function updateServants(dt){
     var foe = safe ? null : pickServantTarget(s);
     var playerLow = player.hp < player.maxHp * 0.35;
     var ownLow = s.hp < s.maxHp * 0.28;
-    var emergency = !safe && ((grab && servantOrderOn(s, "freeGrab")) ||
-      (playerLow && servantOrderOn(s, "defendLow")));
+    /* protegendo aliado ou evitando inimigo: abandona o dono de
+     * verdade, nenhuma emergência de resgate/defesa do dono se aplica
+     * mais (ver pickServantTarget) */
+    var emergency = !safe && !protegendoAliadoLeash && !evitandoInimigos &&
+      ((grab && servantOrderOn(s, "freeGrab")) ||
+       (playerLow && servantOrderOn(s, "defendLow")));
     if (emergency) servantAlert(s, grab ? "SOLTA ELE!" : "!");
-    if (!safe) tryServantCast(s, foe);
+    if (!safe && !evitandoInimigos) tryServantCast(s, foe);
 
-    var intercept = safe ? null : servantInterceptPoint(s);
+    var intercept = safe || protegendoAliadoLeash || evitandoInimigos ? null : servantInterceptPoint(s);
     /* na arena, recuar é voltar pra perto do dono e guardar ele — não
      * ficar parado em casa pro resto do duelo nem ioiô na fronteira */
     if (scene === "duelo"){
@@ -12025,6 +12144,25 @@ function updateServants(dt){
     if (pointDangerous(s.x, s.y, 2)){
       steerNPC(s, home.x, home.y, s.speed * 1.25, dt);
       s.face = angTo(s, home);
+    } else if (evitandoInimigos){
+      /* Evitar inimigos a todo custo (Caio, 2026-12-22): sem alvo, sem
+       * magia, sem formação — só foge de quem estiver mais perto,
+       * tentando ficar o mais longe possível até a próxima ordem.
+       * Sem inimigo por perto nenhum, fica parado (não há de quem
+       * fugir; não é "voltar pro dono"). */
+      var inimigoPerto = null, distInimigoPerto = 1e9;
+      aliveEnemies().forEach(function(e){
+        var de = dist(s, e);
+        if (de < distInimigoPerto){ distInimigoPerto = de; inimigoPerto = e; }
+      });
+      if (inimigoPerto && distInimigoPerto < 900){
+        var fugaA = angTo(inimigoPerto, s); /* do inimigo pro servo = direção de fuga */
+        var fugaP = nearestSafePoint(s, s.x + Math.cos(fugaA) * 160, s.y + Math.sin(fugaA) * 160);
+        s.face = fugaA;
+        steerNPC(s, fugaP.x, fugaP.y, s.speed * 1.35, dt);
+      } else {
+        steerNPC(s, s.x, s.y, 0, dt);
+      }
     } else if (intercept){
       servantAlert(s, "NA FRENTE!");
       s.interceptingT = 0.5;
