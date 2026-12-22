@@ -959,8 +959,20 @@ async function tratarApi(req, res, url) {
         // se o conteúdo recebido fosse mais fraco que o que já existia
         // (aconteceu de verdade com uma conta: nível 448 -> nível 1, sem
         // nenhum "legados" guardando o que se perdeu).
+        //
+        // Buraco achado depois (2026-12-22): a checagem usava `perfilAtual`
+        // (perfilDaConta(conta), que só devolve objeto pro formato NOVO) em
+        // vez do valor bruto de `conta.progresso`. Conta que ainda guardava
+        // progresso no formato ANTIGO do servidor caía em `perfilAtual ===
+        // null`, pulava o arquivamento inteiro, e a sobrescrita seguinte
+        // apagava esse save antigo sem cópia nenhuma em `legados` — exata
+        // mesma falha que essa rede de segurança devia fechar. Agora
+        // reanalisa o valor BRUTO (igual resolverConflitoSync já fazia) e
+        // arquiva sempre que for um objeto de verdade, novo ou antigo.
         db.transaction(() => {
-          if (perfilAtual && typeof perfilAtual === 'object')
+          let perfilAtualBruto = null;
+          try { perfilAtualBruto = JSON.parse(conta.progresso); } catch { perfilAtualBruto = null; }
+          if (perfilAtualBruto && typeof perfilAtualBruto === 'object')
             stmt.upsertLegadoMigracao.run({
               token: 'sync-perfil-sobrescrito:' + registro.username_key + ':' + Date.now(),
               perfil: conta.progresso });
