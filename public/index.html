@@ -11763,9 +11763,16 @@ function pickServantTarget(s){
     if (score < bestScore){ bestScore = score; best = e; }
   });
   if (!best) return null;
+  /* limite de distância pra pegar alvo novo é só freio de segurança
+   * padrão (não vira babá sozinho correndo atrás de tudo longe) — o
+   * jogador que pede ordem agressiva (Avançar/Nunca recuar) sabe o que
+   * quer e não deveria ter o servo recusando o alvo só por estar longe
+   * (Caio, 2026-12-22: "se o jogador quer que eles ataquem não tem por
+   * que ter limite de distância"). */
   var urgent = (grab && best === grab.enemy) ||
     (playerLow && servantOrderOn(s, "defendLow")) ||
-    (servantOrderOn(s, "focusBoss") && best.boss);
+    (servantOrderOn(s, "focusBoss") && best.boss) ||
+    servantOrderOn(s, "advance") || servantOrderOn(s, "neverRetreat");
   if (!urgent && dist(best, player) > 470 && dist(s, player) > 210 &&
       s.aggro !== best) return null;
   return best;
@@ -11969,9 +11976,19 @@ function updateServants(dt){
 
     /* coleira anti-perdido da masmorra NÃO vale na arena: lá o servo
      * tem que atravessar 1920px atrás do oponente sem teleportar de
-     * volta pro dono no meio do caminho (era metade da "burrice") */
+     * volta pro dono no meio do caminho (era metade da "burrice").
+     * Também não vale enquanto ele tem um alvo de verdade e não está
+     * travado (Caio, 2026-12-22: "se o jogador quer que eles ataquem
+     * não tem por que ter limite de distância") — "longe" só é
+     * "perdido" quando ele não tá perseguindo nada; perseguindo um
+     * inimigo que foge/atira de longe é exatamente o trabalho dele, a
+     * sala tem parede própria que já limita até onde dá pra ir. Travar
+     * (pathing falhou) continua puxando de volta mesmo com alvo —
+     * travado é travado, não interessa o que ele tava perseguindo. */
+    var servoPerseguindoDeVerdade = !!(s.aggro && !s.aggro.dead) && (s.stuckT || 0) <= 2.2;
     if (scene !== "duelo" &&
-        (dist(s, player) > 560 || ((s.stuckT || 0) > 2.2 && dist(s, player) > 240))){
+        ((!servoPerseguindoDeVerdade && dist(s, player) > 560) ||
+         ((s.stuckT || 0) > 2.2 && dist(s, player) > 240))){
       var ta = player.face + Math.PI + (idx - (servants.length - 1) / 2) * 0.8;
       var tp = nearestSafePoint(s, player.x + Math.cos(ta) * 62,
                                    player.y + Math.sin(ta) * 44 + 16);

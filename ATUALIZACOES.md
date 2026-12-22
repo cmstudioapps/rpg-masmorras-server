@@ -7,6 +7,33 @@ mudança, não só o que foi feito.
 
 ---
 
+## 2026-12-22 (parte 41) — Servo com ordem agressiva não recusa mais alvo longe
+
+Caio: "vi que os subordinados tem limite de distancia q pode ficar do
+jogador, olha se o jogador quer que eles ataquem n tem pq ter limite
+de distancia, melhora isso ai". Dois freios de distância incondicionais
+em `updateServants`:
+
+1. **`pickServantTarget` recusava alvo novo** (devolvia `null`, servo
+   fica parado) sempre que o candidato estava a mais de 470px do
+   jogador E o servo a mais de 210px dele, A MENOS que já fosse
+   "urgente" (resgate de agarrão, Defender com vida baixa, ou Focar o
+   forte contra um chefe) — nenhuma ordem de agressividade normal
+   (Avançar, Nunca recuar) furava esse freio, então um servo "Nunca
+   recuar" ainda recusava ir atrás de um arqueiro longe.
+2. **A coleira anti-perdido** (`dist(s, player) > 560` → teleporta de
+   volta pro dono) não checava se o servo tinha alvo de verdade — um
+   servo no meio de uma perseguição legítima (não travado, com alvo
+   vivo) podia ser puxado de volta no meio do trabalho.
+
+Os dois agora respeitam a intenção do jogador: `advance`/
+`neverRetreat` ligadas tornam o alvo "urgente" (sem freio de distância
+na escolha), e a coleira só puxa de volta quem não tem alvo nenhum —
+quem está perseguindo de verdade (com alvo vivo e sem estar travado)
+não é mais interrompido. Travar continua resgatando mesmo com alvo
+(travado é travado, a sala tem parede própria que já limita até onde
+dá pra perseguir). `test/servos-ia.js` cobre os dois pontos.
+
 ## 2026-12-22 (parte 40) — Roda de ordens em combate, esquecimento do Cavaleiro vira adaptativo, HUD mostra alma e contagem do lobby
 
 **Roda de ordens** (atalho tático, Caio: "poderia usar isso pra o jogador dar
