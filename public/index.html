@@ -54,6 +54,8 @@
   .pill{display:flex;align-items:center;gap:6px;background:rgba(10,10,18,.62);border:1px solid rgba(232,184,75,.35);
     border-radius:999px;padding:7px 13px;font-weight:700;font-size:15px;backdrop-filter:blur(3px)}
   .pill .coin{color:#e8b84b}
+  .pill.alma-pill{border-color:rgba(183,140,255,.45)}
+  .pill.alma-pill[hidden]{display:none}
   .icon-btn{width:40px;height:40px;border-radius:12px;border:1px solid rgba(232,184,75,.4);cursor:pointer;
     background:rgba(10,10,18,.62);color:#f1e7cf;display:grid;place-items:center;backdrop-filter:blur(3px)}
   .icon-btn:hover{border-color:#e8b84b}
@@ -292,6 +294,7 @@
   .touch-btn .cd-shade{position:absolute;inset:0;border-radius:50%;pointer-events:none}
   .touch-btn.pot{background:#3f7d3a}
   .touch-btn.use{background:#c07a16;color:#fff8e0}
+  .touch-btn.wheel{background:#5a3c20;border-color:#ffb03a}
   .touch-btn.use.ready{animation:pulse 1s ease-in-out infinite}
   /* LEVANTAR: só aparece perto de cadáver (e no editor de controles) */
   .touch-btn.servo{background:#4a2a6e;display:none}
@@ -306,6 +309,53 @@
   }
   @keyframes pulse{0%,100%{box-shadow:0 5px 0 rgba(0,0,0,.42),0 0 0 0 rgba(255,176,58,0)}
     50%{box-shadow:0 5px 0 rgba(0,0,0,.42),0 0 0 8px rgba(255,176,58,.38)}}
+  /* roda de ordens: segura o botão/tecla/gatilho, mira um gomo, solta pra
+     confirmar (mesmo gesto de roda de arma). Reaproveita as ordens já
+     existentes do exército (ARMY_ORDER_DEFS) — só dá um atalho rápido em
+     combate, sem abrir a Mesa de Guerra inteira (Caio, 2026-12-22;
+     redesenhada no mesmo dia — a v1 de cartõezinhos retangulares
+     espremidos ficou feia e ilegível). Disco de verdade: fundo escurece
+     a cena, anel conecta os gomos circulares (cor por grupo da ordem,
+     igual já se usa em ataque/poção/magia), ponteiro aponta pro gomo
+     mirado e o centro mostra o nome por extenso. */
+  .orders-wheel{position:absolute;inset:0;z-index:30;pointer-events:none}
+  .orders-wheel[hidden]{display:none}
+  /* fundo borra e escurece enquanto a roda tá aberta — obrigatório,
+   * não é opção de acessibilidade (Caio, 2026-12-22): o disco precisa
+   * se destacar da cena por trás igual roda de arma de FPS */
+  #stage.orders-wheel-active > canvas,
+  #stage.orders-wheel-active > .hud,
+  #stage.orders-wheel-active > .touch{
+    filter:blur(5px) brightness(.72);transition:filter .12s ease}
+  .orders-wheel-backdrop{position:absolute;border-radius:50%;
+    background:radial-gradient(circle, rgba(20,13,8,.55) 0%, rgba(20,13,8,.3) 62%, rgba(20,13,8,0) 100%)}
+  .orders-wheel-ring{position:absolute;border-radius:50%;
+    border:2px dashed rgba(243,233,210,.35)}
+  .orders-wheel-pointer{position:absolute;height:5px;border-radius:3px;
+    background:linear-gradient(90deg, rgba(255,176,58,0), #ffb03a);
+    transform-origin:0 50%}
+  .orders-wheel-center{position:absolute;width:132px;height:132px;margin:-66px;
+    border-radius:50%;background:#3a2412;border:4px solid #8a6c42;
+    box-shadow:0 6px 0 rgba(0,0,0,.45), inset 0 0 0 4px rgba(0,0,0,.2);
+    display:flex;flex-direction:column;align-items:center;justify-content:center;
+    gap:4px;text-align:center;padding:10px;font-family:"Luckiest Guy",serif;
+    font-weight:400;font-size:15px;color:#ffe9a8;line-height:1.2;
+    text-shadow:1.5px 1.5px 0 #2a1a12}
+  .orders-wheel-center small{font-family:"Spectral",serif;font-weight:700;
+    font-size:11px;color:#e8d5ae;text-shadow:none;line-height:1.25}
+  .orders-wheel-center.empty{color:#c9b48a;font-family:"Spectral",serif;font-size:13px;font-weight:700}
+  .orders-wheel-slot{position:absolute;width:88px;height:88px;margin:-44px;
+    border-radius:50%;border:3px solid #2a1a12;color:#fff8ec;
+    display:flex;align-items:center;justify-content:center;text-align:center;
+    padding:6px;font-family:"Luckiest Guy",serif;font-weight:400;font-size:13px;
+    line-height:1.15;text-shadow:1.5px 1.5px 0 rgba(42,26,18,.75);
+    box-shadow:0 4px 0 rgba(0,0,0,.42);transition:transform .08s ease}
+  .orders-wheel-slot .ows-check{position:absolute;top:-4px;right:-4px;width:22px;height:22px;
+    border-radius:50%;background:#3f9e4d;color:#fff8ec;font-size:13px;font-weight:800;
+    display:flex;align-items:center;justify-content:center;border:2px solid #2a1a12;
+    font-family:"Spectral",serif}
+  .orders-wheel-slot.hot{outline:4px solid #ffe9a8;outline-offset:2px;
+    filter:brightness(1.22);transform:scale(1.1)}
   /* editor de posição: a tela vira a bancada, controles por cima */
   .controls-editor{position:absolute;inset:0;z-index:20;display:none;
     background:rgba(20,13,8,.42);pointer-events:none}
@@ -1316,6 +1366,10 @@
       <div class="objective" id="objective"></div>
       <div class="tr">
         <div class="pill"><span class="coin">●</span><span id="gold">0</span></div>
+        <div class="pill alma-pill" id="almaPill" title="Fragmento de Alma (necromancia: Levantar Servo pede)" hidden>
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="#b78cff" stroke="#6e3fbf" stroke-width="1.2"><path d="M12 2 L15 9 L22 12 L15 15 L12 22 L9 15 L2 12 L9 9 Z"/></svg>
+          <span id="alma">0</span>
+        </div>
         <div class="pill potions-pill" title="Poções de cura"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#7ee787" stroke-width="2.2" stroke-linecap="round"><path d="M10 3h4M11 3v5l-4.5 8A3 3 0 0 0 9.2 21h5.6a3 3 0 0 0 2.7-5L13 8V3"/></svg><span id="potions">2</span></div>
         <button class="icon-btn" id="bagBtn" aria-label="Abrir mochila" title="Mochila (I)">
           <svg id="bagBtnArt" viewBox="0 0 100 100" aria-hidden="true"></svg>
@@ -1325,6 +1379,9 @@
         </button>
         <button class="icon-btn" id="fsBtn" aria-label="Tela cheia" title="Tela cheia">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>
+        </button>
+        <button class="icon-btn" id="ordersWheelBtn" aria-label="Segurar para abrir a roda de ordens do exército" title="Roda de ordens (segurar, tecla T)">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="7.5"/><path d="M12 5v3.6M12 15.4V19M5 12h3.6M15.4 12H19M7.1 7.1l2.5 2.5M14.4 14.4l2.5 2.5M16.9 7.1l-2.5 2.5M9.6 14.4l-2.5 2.5"/></svg>
         </button>
         <button class="icon-btn" id="pauseBtn" aria-label="Pausar o jogo" title="Pausar (P)">
           <svg viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="4" width="4.5" height="16" rx="1.2"/><rect x="13.5" y="4" width="4.5" height="16" rx="1.2"/></svg>
@@ -1377,7 +1434,13 @@
         <svg viewBox="0 0 100 100" aria-hidden="true"><g fill="none" stroke="#fff3d6" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"><path d="M24 76 72 28M72 12l16 16-18 4-2-18Z" fill="#f3e5c3"/><path d="M18 64l18 18M14 86l8-8" stroke="#ffb03a"/></g></svg>
         <span class="ctl-name">ATACAR</span><small>arma</small>
       </button>
+      <button class="touch-btn touch-control wheel" id="btnOrders" data-control="ordersWheel" data-editor-label="Ordens (segurar)" aria-label="Segurar para abrir a roda de ordens do exército">
+        <svg viewBox="0 0 100 100" aria-hidden="true"><g fill="none" stroke="#fff3d6" stroke-width="6" stroke-linecap="round"><circle cx="50" cy="50" r="30"/><path d="M50 20v16M50 64v16M20 50h16M64 50h16M29 29l11 11M60 60l11 11M71 29 60 40M40 60 29 71"/></g></svg>
+        <span class="ctl-name">ORDENS</span><small>segurar</small>
+      </button>
     </div>
+
+    <div class="orders-wheel" id="ordersWheel" hidden></div>
 
     <div class="controls-editor" id="controlsEditor" aria-label="Editar posição dos controles">
       <div class="controls-editor-bar">
@@ -2247,7 +2310,8 @@ var TOUCH_CONTROL_DEFS = {
   spell3:  { label:"Magia 3",   x:0.692, y:0.625, base:0.076, min:50, max:76 },
   potion:  { label:"Poção",     x:0.692, y:0.862, base:0.076, min:50, max:76 },
   interact:{ label:"Interagir", x:0.582, y:0.745, base:0.076, min:50, max:76 },
-  servo:   { label:"Levantar Servo", x:0.472, y:0.862, base:0.085, min:58, max:88 }
+  servo:   { label:"Levantar Servo", x:0.472, y:0.862, base:0.085, min:58, max:88 },
+  ordersWheel:{ label:"Ordens (segurar)", x:0.912, y:0.505, base:0.072, min:46, max:70 }
 };
 function defaultTouchLayout(){
   var out = {};
@@ -2357,7 +2421,8 @@ var KEY_ACTIONS = [
   { id:"servo", label:"Levantar Servo (perto de cadáver)" },
   { id:"potion", label:"Beber poção" },
   { id:"interact", label:"Interagir" }, { id:"bag", label:"Mochila (lobby)" },
-  { id:"pause", label:"Pausar" }, { id:"mute", label:"Som ligado/desligado" }
+  { id:"pause", label:"Pausar" }, { id:"mute", label:"Som ligado/desligado" },
+  { id:"ordersWheel", label:"Roda de ordens (segurar)" }
 ];
 function defaultKeyBindings(){
   return {
@@ -2368,7 +2433,8 @@ function defaultKeyBindings(){
     spell3:{ code:"Digit3", label:"3" }, servo:{ code:"KeyK", label:"K" },
     potion:{ code:"KeyQ", label:"Q" },
     interact:{ code:"KeyE", label:"E" }, bag:{ code:"KeyI", label:"I" },
-    pause:{ code:"KeyP", label:"P" }, mute:{ code:"KeyM", label:"M" }
+    pause:{ code:"KeyP", label:"P" }, mute:{ code:"KeyM", label:"M" },
+    ordersWheel:{ code:"KeyT", label:"T" }
   };
 }
 var keyBindings = defaultKeyBindings();
@@ -3334,7 +3400,7 @@ function updateObjective(){
 }
 /* ============================== HUD ============================== */
 var el = {};
-["lvl","hpFill","hpNum","mpFill","mpNum","gold","potions","potLabel","weaponName","spellName",
+["lvl","hpFill","hpNum","mpFill","mpNum","gold","alma","almaPill","potions","potLabel","weaponName","spellName",
  "weaponArt","bagBtnArt","spellManaBar","servantsBox","servantsNum","useLabel","btnUse",
  "btnSpell1","btnSpell2","btnSpell3","spellArt1","spellArt2","spellArt3","btnServo","servoLabel","servoName","btnPot",
  "spellLabel1","spellLabel2","spellLabel3","spellShade1","spellShade2","spellShade3"].forEach(function(id){
@@ -3465,6 +3531,9 @@ function updateHUD(){
   if (mpBar) mpBar.className = "bar mp mana-" + player.manaLevel;
   xpFillEl.style.width = clamp(player.xp/player.xpNext*100,0,100) + "%";
   el.gold.textContent = player.gold;
+  var almaQtd = matCount("alma");
+  el.alma.textContent = almaQtd;
+  el.almaPill.hidden = almaQtd <= 0;
   el.potions.textContent = player.potions;
   el.potLabel.textContent = player.potions > 0 ? "curar · " + player.potions : "sem poção";
   if (el.btnPot) el.btnPot.classList.toggle("no-pot", player.potions <= 0);
@@ -6449,9 +6518,24 @@ var padUltimoUsoEm = 0;
 var tecladoUltimoUsoEm = 0;
 var PAD_ACAO_LABEL = { attack:"A", dash:"B", interact:"X", potion:"Y",
                        spell1:"L1", spell2:"R1", spell3:"L2", servo:"R2",
-                       bag:"Select", pause:"Start" };
+                       bag:"Select", pause:"Start", ordersWheel:"R3" };
 function controleEhInputAtivo(){
   return padIndex != null && padUltimoUsoEm > tecladoUltimoUsoEm;
+}
+/* a UI (dica de controles embaixo, HUD de arma/magia, títulos de botão)
+ * só troca teclado<->controle quando chama refreshControlLabels() — e
+ * isso só acontecia no editor de teclas, nunca durante o jogo, então o
+ * rodapé ficava preso no teclado mesmo com o jogador usando o controle
+ * (Caio, 2026-12-22: "ta com controle mas ela ainda ta no formato de
+ * teclado"). Aqui a troca é detectada na hora (só na TRANSIÇÃO, não a
+ * cada frame) e a dica se atualiza sozinha. */
+var controleEraInputAtivoAntes = false;
+function atualizarRotulosSeMudouInput(){
+  var agora = controleEhInputAtivo();
+  if (agora !== controleEraInputAtivoAntes){
+    controleEraInputAtivoAntes = agora;
+    if (typeof refreshControlLabels === "function") refreshControlLabels();
+  }
 }
 var padDeadzone = 0.24;
 var padDigital = { up:false, down:false, left:false, right:false,
@@ -6487,10 +6571,21 @@ function lerGamepad(){
   var rx = padLerEixo(gp, 2), ry = padLerEixo(gp, 3);
   var rm = Math.sqrt(rx*rx + ry*ry);
   padAim.x = rx; padAim.y = ry; padAim.magnitude = rm < padDeadzone ? 0 : rm;
+  /* R3 (clique do analógico direito) segura a roda de ordens; o próprio
+   * analógico direito (já usado pra mirar) mira o gomo também aqui */
+  var r3Pressionado = padBotaoPressionado(gp, 11);
+  if (r3Pressionado && !ordersWheelOpen && state === "playing") openOrdersWheel("gamepad");
+  else if (!r3Pressionado && ordersWheelOpen && ordersWheelSource === "gamepad") confirmOrdersWheel();
+  /* rx/ry são -1..1 (stick cru); o resto da roda trabalha em pixels
+   * (distância até a âncora), então escala pelo raio do disco pra cair
+   * na MESMA conta de zona-morta/ângulo que toque e mouse usam */
+  if (ordersWheelOpen && ordersWheelSource === "gamepad")
+    updateOrdersWheelFromVector(rx * ordersWheelRadius, ry * ordersWheelRadius);
   var algumBotao = false;
   for (var bi = 0; bi < gp.buttons.length; bi++)
     if (padBotaoPressionado(gp, bi)){ algumBotao = true; break; }
   if (lm > 0 || rm > padDeadzone || algumBotao) padUltimoUsoEm = Date.now();
+  atualizarRotulosSeMudouInput();
   var emMenu = state !== "playing" && state !== "intro" && state !== "cutscene";
   for (var i = 0; i < gp.buttons.length; i++){
     var acao = PAD_BOTAO_ACAO[i];
@@ -6562,6 +6657,167 @@ function padLimpar(){
   padBotoesAntes = {};
   padMenuAntes.up = false; padMenuAntes.down = false;
 }
+/* ===== roda de ordens (Caio, 2026-12-22) =====
+ * Atalho rápido pra trocar ordem do exército NO MEIO DA LUTA sem abrir
+ * a Mesa de Guerra inteira — segura o botão/tecla/gatilho, mira um
+ * gomo (mouse/dedo/analógico direito), solta pra confirmar. Reaproveita
+ * 100% as ordens que já existem (ARMY_ORDER_DEFS/setArmyOrder/
+ * armyOrders): aqui só troca a UI de acesso, o comportamento de cada
+ * ordem e os conflitos (ex.: formação) já são os mesmos da Mesa de
+ * Guerra, então ligar uma pelo disco desliga a conflitante automático. */
+var ORDERS_WHEEL_IDS = ["close", "spread", "advance", "focusBoss",
+                        "retreatLow", "neverRetreat", "saveMagicBoss", "magicAsap"];
+/* rótulo curto pro disco (o label cheio de ARMY_ORDER_DEFS é frase
+ * inteira, não cabe num gomo circular) e cor por grupo — reaproveita
+ * paleta que já existe no jogo (azul=dash/formação, vermelho=ataque/
+ * alvo, verde=poção/seguro, roxo=sombra/arriscado, azul-de-magia e
+ * laranja-de-magia-ativa) pra dar leitura rápida sem precisar ler */
+var ORDERS_WHEEL_SHORT = { close:"Ficar perto", spread:"Espalhar",
+  advance:"Avançar", focusBoss:"Focar o forte", retreatLow:"Recuar",
+  neverRetreat:"Não recuar", saveMagicBoss:"Guardar magia", magicAsap:"Magia já" };
+var ORDERS_WHEEL_COLOR = { close:"#2f7de1", spread:"#1f63b8", advance:"#174d8f",
+  focusBoss:"#b73724", retreatLow:"#3f7d3a", neverRetreat:"#8a2a20",
+  saveMagicBoss:"#245f9e", magicAsap:"#ff8a1f" };
+var ORDERS_WHEEL_DEADZONE = 0.22; /* perto do centro = nenhum gomo mirado (solta = cancela) */
+var ordersWheelOpen = false;
+var ordersWheelSource = null; /* "teclado" | "touch" | "gamepad" */
+var ordersWheelIndex = -1;
+var ordersWheelAnchor = { x:0, y:0 };
+var ordersWheelRadius = 150;
+function ordersWheelDefs(){
+  return ORDERS_WHEEL_IDS.map(function(id){
+    return ARMY_ORDER_DEFS.filter(function(o){ return o.id === id; })[0];
+  }).filter(Boolean);
+}
+function openOrdersWheel(source){
+  if (ordersWheelOpen || state !== "playing") return;
+  ordersWheelOpen = true; ordersWheelSource = source; ordersWheelIndex = -1;
+  /* sempre centralizada na tela, não onde o dedo/clique aconteceu — igual
+   * roda de arma de FPS: posição fixa e previsível, não importa de onde
+   * veio o gesto que abriu (Caio, 2026-12-22). */
+  var r = stage.getBoundingClientRect();
+  ordersWheelAnchor.x = r.left + r.width / 2;
+  ordersWheelAnchor.y = r.top + r.height / 2;
+  ordersWheelRadius = clamp(Math.min(r.width, r.height) * 0.3, 90, 150);
+  stage.classList.add("orders-wheel-active");
+  SFX.page && SFX.page();
+  renderOrdersWheel();
+}
+function renderOrdersWheel(){
+  var wrap = document.getElementById("ordersWheel");
+  if (!wrap || !ordersWheelOpen) return;
+  wrap.hidden = false;
+  var defs = ordersWheelDefs(), n = defs.length, radius = ordersWheelRadius;
+  var cx = ordersWheelAnchor.x, cy = ordersWheelAnchor.y;
+  var backdropR = radius + 60;
+  var html = '<div class="orders-wheel-backdrop" style="left:' + (cx - backdropR) +
+    "px;top:" + (cy - backdropR) + "px;width:" + backdropR * 2 + "px;height:" + backdropR * 2 + 'px"></div>' +
+    '<div class="orders-wheel-ring" style="left:' + (cx - radius) + "px;top:" + (cy - radius) +
+    "px;width:" + radius * 2 + "px;height:" + radius * 2 + 'px"></div>';
+  if (ordersWheelIndex >= 0){
+    var pontAng = (-Math.PI / 2 + (ordersWheelIndex / n) * Math.PI * 2) * 180 / Math.PI;
+    html += '<div class="orders-wheel-pointer" style="left:' + cx + "px;top:" + cy +
+      "px;width:" + (radius - 48) + "px;transform:rotate(" + pontAng + 'deg)"></div>';
+  }
+  var soltarRotulo = ordersWheelSource === "gamepad" ? "R3"
+    : ordersWheelSource === "teclado" ? keyBindings.ordersWheel.label
+    : "o botão";
+  html += '<div class="orders-wheel-center' + (ordersWheelIndex < 0 ? " empty" : "") +
+    '" style="left:' + cx + "px;top:" + cy + 'px">' +
+    (ordersWheelIndex >= 0
+      ? "<b>" + esc(ORDERS_WHEEL_SHORT[defs[ordersWheelIndex].id] ||
+        defs[ordersWheelIndex].label) + "</b><small>solta " + esc(soltarRotulo) +
+        " pra confirmar</small>"
+      : "Mira um gomo<small>solta " + esc(soltarRotulo) + " no centro cancela</small>") + "</div>";
+  html += defs.map(function(o, i){
+    var ang = -Math.PI / 2 + (i / n) * Math.PI * 2;
+    var x = cx + Math.cos(ang) * radius;
+    var y = cy + Math.sin(ang) * radius;
+    var on = !!armyOrders[o.id];
+    var cor = ORDERS_WHEEL_COLOR[o.id] || "#5a3c20";
+    return '<div class="orders-wheel-slot' + (i === ordersWheelIndex ? " hot" : "") +
+      '" style="left:' + x + "px;top:" + y + "px;background:" + cor + '">' +
+      (on ? '<span class="ows-check">✓</span>' : "") +
+      esc(ORDERS_WHEEL_SHORT[o.id] || o.label) + "</div>";
+  }).join("");
+  wrap.innerHTML = html;
+}
+function ordersWheelAngleToIndex(dx, dy){
+  var mag = Math.sqrt(dx * dx + dy * dy);
+  if (mag < ORDERS_WHEEL_DEADZONE * ordersWheelRadius) return -1;
+  var n = ordersWheelDefs().length;
+  var ang = Math.atan2(dy, dx) + Math.PI / 2;
+  ang = ((ang % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
+  return Math.floor(ang / (Math.PI * 2) * n + 0.5) % n;
+}
+function updateOrdersWheelFromVector(dx, dy){
+  if (!ordersWheelOpen) return;
+  var idx = ordersWheelAngleToIndex(dx, dy);
+  if (idx !== ordersWheelIndex){
+    ordersWheelIndex = idx;
+    renderOrdersWheel();
+    SFX.page && SFX.page();
+  }
+}
+function updateOrdersWheelFromPoint(px, py){
+  updateOrdersWheelFromVector(px - ordersWheelAnchor.x, py - ordersWheelAnchor.y);
+}
+function closeOrdersWheelDOM(){
+  var wrap = document.getElementById("ordersWheel");
+  if (wrap){ wrap.hidden = true; wrap.innerHTML = ""; }
+  stage.classList.remove("orders-wheel-active");
+}
+function confirmOrdersWheel(){
+  if (!ordersWheelOpen) return;
+  var defs = ordersWheelDefs();
+  if (ordersWheelIndex >= 0 && defs[ordersWheelIndex]){
+    var o = defs[ordersWheelIndex];
+    var novoEstado = !armyOrders[o.id];
+    setArmyOrder(o.id, novoEstado);
+    SFX.equip && SFX.equip();
+    toast("Ordem: " + o.label + (novoEstado ? " — LIGADA" : " — desligada"),
+          novoEstado ? "#7ee787" : "#ffb03a");
+  }
+  ordersWheelOpen = false; ordersWheelIndex = -1; ordersWheelSource = null;
+  closeOrdersWheelDOM();
+}
+function cancelOrdersWheel(){
+  if (!ordersWheelOpen) return;
+  ordersWheelOpen = false; ordersWheelIndex = -1; ordersWheelSource = null;
+  closeOrdersWheelDOM();
+}
+/* teclado: segura a tecla configurada, mouse mira o gomo, solta confirma */
+window.addEventListener("pointermove", function(e){
+  if (ordersWheelOpen && ordersWheelSource === "teclado")
+    updateOrdersWheelFromPoint(e.clientX, e.clientY);
+});
+/* toque OU clique de mouse: abre centralizada (igual FPS), arrastar a
+ * partir do botão mira o gomo pela direção relativa ao centro da tela.
+ * Dois botões chamam isso — o controle de toque arrastável (btnOrders)
+ * e o ícone fixo no HUD (ordersWheelBtn), pro jogador de mouse também
+ * ter acesso de clique, não só segurando a tecla (Caio, 2026-12-22). */
+function wireOrdersWheelHoldButton(id){
+  var b = document.getElementById(id);
+  if (!b) return;
+  b.addEventListener("pointerdown", function(e){
+    e.preventDefault(); e.stopPropagation();
+    initAudio();
+    if (e.pointerType === "touch") onTouchInput();
+    if (editingControls) return;
+    try{ b.setPointerCapture(e.pointerId); }catch(err){}
+    openOrdersWheel("touch");
+  });
+  b.addEventListener("pointermove", function(e){
+    if (ordersWheelOpen && ordersWheelSource === "touch")
+      updateOrdersWheelFromPoint(e.clientX, e.clientY);
+  });
+  function soltar(){ if (ordersWheelSource === "touch") confirmOrdersWheel(); }
+  b.addEventListener("pointerup", soltar);
+  b.addEventListener("pointercancel", soltar);
+  b.addEventListener("contextmenu", function(e){ e.preventDefault(); });
+}
+wireOrdersWheelHoldButton("btnOrders");
+wireOrdersWheelHoldButton("ordersWheelBtn");
 window.addEventListener("gamepadconnected", function(e){
   padIndex = e.gamepad.index;
   toast("Controle conectado: " + (e.gamepad.id || "genérico") +
@@ -6591,6 +6847,7 @@ function clearHeldInputs(){
   btnHeld.atk = false; btnHeld.spells = [false,false,false];
   joy.active = false; joy.x = 0; joy.y = 0; joy.magnitude = 0; joy.id = null;
   padLimpar();
+  cancelOrdersWheel();
   var knobEl = document.getElementById("knob");
   if (knobEl) knobEl.style.transform = "translate(-50%,-50%)";
   document.querySelectorAll(".touch-btn.held").forEach(function(b){ b.classList.remove("held"); });
@@ -6749,7 +7006,7 @@ applyDeviceMode();
 window.addEventListener("touchstart", onTouchInput, { passive:true });
 
 window.addEventListener("keydown", function(e){
-  if (!e.__doControle) tecladoUltimoUsoEm = Date.now();
+  if (!e.__doControle){ tecladoUltimoUsoEm = Date.now(); atualizarRotulosSeMudouInput(); }
   if (listeningKeyAction){
     e.preventDefault();
     if (!e.repeat) assignKeyBinding(listeningKeyAction, e);
@@ -6774,6 +7031,7 @@ window.addEventListener("keydown", function(e){
   if (state === "playing"){
     if ((action === "bag" || e.code === "KeyB") && !grab && !qte) openBag();
     else if (action === "pause" || e.code === "Escape") showPause();
+    else if (action === "ordersWheel") openOrdersWheel("teclado");
     else performAction(action);
   } else if (state === "panel" && bookOpen &&
              (e.code === "ArrowRight" || e.code === "ArrowLeft" || action === "right" || action === "left")){
@@ -6792,7 +7050,11 @@ window.addEventListener("keydown", function(e){
     closeToGame();
   }
 });
-window.addEventListener("keyup", function(e){ delete heldCodes[e.code]; });
+window.addEventListener("keyup", function(e){
+  delete heldCodes[e.code];
+  if (ordersWheelOpen && ordersWheelSource === "teclado" &&
+      e.code === keyBindings.ordersWheel.code) confirmOrdersWheel();
+});
 window.addEventListener("blur", clearHeldInputs);
 document.addEventListener("visibilitychange", function(){
   if (document.hidden) clearHeldInputs();
@@ -12195,14 +12457,57 @@ var CAVALEIRO_INVOCACAO_CD = 12;
 var CAVALEIRO_ROLAGEM_DUR = 0.55;
 var CAVALEIRO_ROLAGEM_CD = 7;
 var CAVALEIRO_ROLAGEM_VEL = 640;
-/* Esquecimento por nível (Caio, 2026-12-21): a imunidade de magia
- * (ver cavaleiroRegistrarGolpe) é permanente entre idas, A MENOS QUE
- * o jogador suba mais de 100 níveis desde a última vez que o
- * enfrentou — aí o repertório que ele decorou já não serve pra quem
- * tu virou, e ele esquece (cavaleiroPreparar zera cavaleiroMemoria.magias). */
-var CAVALEIRO_ESQUECE_A_CADA_NIVEIS = 100;
+/* Esquecimento por nível (Caio, 2026-12-21; virou adaptativo em
+ * 2026-12-22): a imunidade de magia (ver cavaleiroRegistrarGolpe) é
+ * permanente entre idas, A MENOS QUE o jogador suba níveis demais
+ * desde a última vez que o enfrentou — aí o repertório que ele
+ * decorou já não serve pra quem tu virou, e ele esquece
+ * (cavaleiroPreparar zera cavaleiroMemoria.magias).
+ *
+ * "Níveis demais" não é mais um número fixo (100): um jogador que
+ * evolui rápido passa de 100 níveis numa tarde só, e um que evolui
+ * devagar pode levar meses pra chegar lá — nos dois casos o número
+ * fixo não media a coisa certa (tempo de verdade jogado desde o
+ * último encontro). Em vez disso o jogo mede o RITMO de cada
+ * jogador (níveis por hora real, com média móvel pra não virar
+ * refém de uma sessão fora da curva) e converte uma meta fixa de
+ * ~3h de jogo nesse ritmo — rápido ou devagar, o Cavaleiro esquece
+ * depois de mais ou menos a mesma fatia real de tempo jogado. */
+var CAVALEIRO_ESQUECE_HORAS_ALVO = 3;
+var CAVALEIRO_ESQUECE_PADRAO = 70; /* sem amostra de ritmo ainda (1º reencontro) */
+var CAVALEIRO_ESQUECE_MIN = 20;    /* nunca tão raso que vira esquecimento de brincadeira */
+var CAVALEIRO_ESQUECE_MAX = 150;   /* nunca tão alto que vira "nunca mais" pro jogador lento */
+var CAVALEIRO_RITMO_ALPHA = 0.35;  /* média móvel: 35% amostra nova, 65% histórico */
+var CAVALEIRO_RITMO_TEMPO_MIN_MS = 5 * 60 * 1000; /* <5min entre idas não vira amostra (ruído) */
 var cavaleiroMemoria = { magias:{}, arma:0, longe:0, servos:0,
-                         visitas:0, vitorias:0, nivelUltimaVisita:0 };
+                         visitas:0, vitorias:0, nivelUltimaVisita:0,
+                         visitaEm:0, nivelPorHoraMedia:0 };
+/* Lê o ritmo atual de progressão do jogador (níveis/hora, da última
+ * visita até agora), atualiza a média móvel salva e devolve o limiar
+ * de esquecimento A USAR NESTA visita — calculado com o ritmo de
+ * ANTES de incorporar a amostra desta ida, pra decidir "esqueceu?"
+ * com a mesma informação que valia quando ele te viu da última vez. */
+function cavaleiroLimiarEsquecimento(){
+  var limiar = cavaleiroMemoria.nivelPorHoraMedia > 0
+    ? Math.round(cavaleiroMemoria.nivelPorHoraMedia * CAVALEIRO_ESQUECE_HORAS_ALVO)
+    : CAVALEIRO_ESQUECE_PADRAO;
+  return clamp(limiar, CAVALEIRO_ESQUECE_MIN, CAVALEIRO_ESQUECE_MAX);
+}
+function cavaleiroAtualizarRitmo(nivelAtual){
+  var tempoAnterior = cavaleiroMemoria.visitaEm;
+  var nivelAnterior = cavaleiroMemoria.nivelUltimaVisita;
+  if (tempoAnterior){
+    var decorridoMs = Date.now() - tempoAnterior;
+    if (decorridoMs >= CAVALEIRO_RITMO_TEMPO_MIN_MS){
+      var horas = decorridoMs / 3600000;
+      var amostra = Math.max(0, nivelAtual - nivelAnterior) / horas;
+      cavaleiroMemoria.nivelPorHoraMedia = cavaleiroMemoria.nivelPorHoraMedia > 0
+        ? cavaleiroMemoria.nivelPorHoraMedia * (1 - CAVALEIRO_RITMO_ALPHA) + amostra * CAVALEIRO_RITMO_ALPHA
+        : amostra;
+    }
+  }
+  cavaleiroMemoria.visitaEm = Date.now();
+}
 function cavaleiroLerMemoria(){
   try{
     var bruto = JSON.parse(window.localStorage.getItem(CAVALEIRO_MEM_KEY) || "null");
@@ -12212,7 +12517,9 @@ function cavaleiroLerMemoria(){
         arma:bruto.arma || 0, longe:bruto.longe || 0,
         servos:bruto.servos || 0, visitas:bruto.visitas || 0,
         vitorias:bruto.vitorias || 0,
-        nivelUltimaVisita:bruto.nivelUltimaVisita || 0 };
+        nivelUltimaVisita:bruto.nivelUltimaVisita || 0,
+        visitaEm:bruto.visitaEm || 0,
+        nivelPorHoraMedia:Math.max(0, Number(bruto.nivelPorHoraMedia) || 0) };
     }
   }catch(e){}
   return cavaleiroMemoria;
@@ -12270,13 +12577,16 @@ function cavaleiroEscala(candidatos){
 function cavaleiroPreparar(e){
   var nivelAtual = player ? (player.level || 1) : 1;
   var esqueceu = false;
+  var limiarEsquecimento = cavaleiroLimiarEsquecimento();
   if (cavaleiroMemoria.nivelUltimaVisita &&
-      nivelAtual > cavaleiroMemoria.nivelUltimaVisita + CAVALEIRO_ESQUECE_A_CADA_NIVEIS){
-    /* cresceu demais desde o último encontro: o repertório que ele
+      nivelAtual > cavaleiroMemoria.nivelUltimaVisita + limiarEsquecimento){
+    /* cresceu demais desde o último encontro (pro RITMO de progressão
+     * dele — ver cavaleiroLimiarEsquecimento): o repertório que ele
      * decorou não serve mais pro que tu virou — ele esquece as magias */
     cavaleiroMemoria.magias = {};
     esqueceu = true;
   }
+  cavaleiroAtualizarRitmo(nivelAtual); /* lê nivelUltimaVisita/visitaEm ANTIGOS antes de sobrescrever embaixo */
   cavaleiroMemoria.nivelUltimaVisita = nivelAtual;
   cavaleiroSalvarMemoria();
   var esc = cavaleiroEscala(cavaleiroCandidatos());
@@ -12332,7 +12642,7 @@ function cavaleiroAprender(e, chave, rotulo){
 /* registra um golpe que acertou o Cavaleiro e devolve o dano já
  * ajustado pelo que ele aprendeu: arma/longe/servos têm bloqueio
  * crescente (teto 70%); magia aprendida vira bloqueio total (0 de
- * dano) até ele esquecer por nível (ver CAVALEIRO_ESQUECE_A_CADA_NIVEIS) */
+ * dano) até ele esquecer por nível (ver cavaleiroLimiarEsquecimento) */
 function cavaleiroRegistrarGolpe(e, dmg, autor, servoAutor, arma, magiaId){
   var cav = e.cav; if (!cav || dmg <= 0) return dmg;
   var token = servoAutor ? "servos" : (autor ? autor.token : "local");
@@ -18096,6 +18406,6 @@ updateHUD();
 updateObjective();
 requestAnimationFrame(frame);
 </script>
-<script src="online.js?v=20261221b"></script>
+<script src="online.js?v=20261222a"></script>
 </body>
 </html>

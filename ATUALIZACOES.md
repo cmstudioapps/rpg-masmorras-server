@@ -7,6 +7,80 @@ mudança, não só o que foi feito.
 
 ---
 
+## 2026-12-22 (parte 40) — Roda de ordens em combate, esquecimento do Cavaleiro vira adaptativo, HUD mostra alma e contagem do lobby
+
+**Roda de ordens** (atalho tático, Caio: "poderia usar isso pra o jogador dar
+ordens durante a batalha não só antes de entrar em uma"): inspirado numa
+roda de arma de FPS que o Caio mandou de referência. Segura um botão
+— tecla **T**, ícone no HUD (clique/toque), botão de toque arrastável
+ou **R3** no controle — e um disco abre **sempre centralizado na tela**
+(não onde o dedo tocou: "não deveria aparecer centralizado... como nos
+jogos de FPS?"), com o fundo borrando e escurecendo atrás (obrigatório,
+não é opção). Mirar um gomo com mouse/dedo/analógico direito (relativo
+ao centro da tela) e soltar confirma; soltar perto do centro cancela
+sem mudar nada. 8 ordens situacionais, reaproveitando 100% o sistema
+que já existia (`ARMY_ORDER_DEFS`/`setArmyOrder`/`armyOrders` da Mesa
+de Guerra — aqui só é outra porta de entrada mais rápida, sem abrir o
+painel inteiro): Ficar perto / Espalhar / Avançar (formação, conflitam
+entre si), Focar o forte, Recuar / Não recuar (conflitam), Guardar
+magia / Magia já (conflitam). Gomos coloridos por grupo pra leitura
+sem precisar ler o texto.
+
+A primeira versão (cartõezinhos retangulares espalhados) saiu feia
+("essa roda de ordens tá feia que dói") — refeita como disco de
+verdade: nós circulares, anel pontilhado, ponteiro apontando pro gomo
+mirado, centro mostrando o nome por extenso. Dois bugs reais pegos no
+caminho: (1) o botão de HUD/toque abria a roda ANCORADA no ponto do
+toque, não no centro — corrigido pra sempre centralizar, inclusive
+recomputando a toda abertura (tela pode ter sido redimensionada desde
+a última vez); (2) a mira do controle (analógico direito, -1..1) e a
+mira de toque/mouse (distância em pixels até o centro) iam pro MESMO
+cálculo de zona-morta/ângulo, que comparava a magnitude do controle
+(no máximo ~1) contra um limiar calibrado em pixels (~21) — ou seja, o
+controle NUNCA mirava gomo nenhum, por mais que inclinasse o
+analógico. Corrigido escalando o vetor do analógico pelo raio do disco
+antes de calcular, caindo na mesma conta que toque/mouse já usavam.
+
+**Esquecimento do Cavaleiro das Trevas vira adaptativo ao ritmo de cada
+jogador** (Caio: "depende da velocidade atual de progressão de cada
+jogador, vc poderia criar um algoritimo q vê isso e decide" — depois
+de eu sugerir baixar o número fixo de 100 pra 60 níveis). Em vez de um
+número fixo de níveis, o jogo mede quantos **níveis por hora real** o
+jogador ganha (com média móvel, 35% amostra nova / 65% histórico, pra
+uma sessão fora da curva não bagunçar a conta — e ignora revisitas a
+menos de 5 minutos de distância, que é ruído, não ritmo), e converte
+uma meta fixa de **~3 horas de jogo** nesse ritmo em número de níveis.
+Quem evolui rápido (passaria de 100 níveis numa tarde) ganha um limiar
+maior; quem evolui devagar (levaria meses pra isso) ganha um limiar
+menor — nos dois casos o Cavaleiro esquece depois de mais ou menos a
+mesma fatia real de tempo jogado, não a mesma contagem de níveis. Piso
+de 20 e teto de 150 níveis pra nunca virar "esquecimento de
+brincadeira" nem "nunca mais". `test/cavaleiro.js` reimplementa a
+conta e testa ritmo rápido/devagar/sem-amostra e os dois limites.
+
+**HUD**: pill de **Fragmento de Alma** do lado do ouro (Caio: "mostra
+na ui quantos fragmentos da alma o jogador tem ali do lado das
+moedas") — só aparece quando o jogador tem pelo menos 1 (senão é
+poluição visual pra quem nunca tocou em necromancia). E no lobby, um
+chip novo mostra **quantos jogadores estão visíveis ali agora** (Caio:
+"no lobby mostra ali na ui quantos jogadores estão no server") —
+reaproveita `onlRemotos`, a lista que o servidor já mantém de quem
+está visível pra você (exclui quem já entrou numa masmorra/duelo, += 1
+de você mesmo).
+
+**Dois bugs reais achados testando com controle de verdade no PC**
+(Caio: "a ui la embaixo oh, ta com controle mas ela ainda ta no
+formato de teclado"): a dica de controles do rodapé (e HUD de
+arma/magia/título de botão) só trocava de teclado pra controle dentro
+do editor de teclas — nunca durante o jogo em si, então o rodapé
+ficava preso mostrando "W A S D" mesmo com o jogador jogando de
+controle o tempo todo. `refreshControlLabels()` agora roda na hora que
+`controleEhInputAtivo()` muda de valor (checado a cada leitura de
+controle/tecla real, só dispara de verdade na TRANSIÇÃO, não a cada
+quadro). E a roda de ordens não dizia qual botão soltar pra confirmar
+— o centro do disco agora mostra "solta R3"/"solta T"/"solta o botão"
+conforme a fonte que abriu ela.
+
 ## 2026-12-22 (parte 38) — Segunda perda de progresso da mesma conta: causa diferente, proteção de verdade desta vez
 
 Caio: "Aconteceu de novo, Claude. O mesmo jogador perdeu tudo." A conta
