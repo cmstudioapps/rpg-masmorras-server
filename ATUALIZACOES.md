@@ -7,6 +7,193 @@ mudança, não só o que foi feito.
 
 ---
 
+## 2026-12-22 (parte 43) — Duas ordens novas: Proteger um aliado do time e Evitar inimigos a todo custo
+
+**Proteger um aliado do time** (Caio: "adiciona nova ordem, proteger
+time, ao selecionar a ordem os servos esperam o jogador clicar no
+amigo q quer proteger... os servos abandonam ele até a próxima ordem e
+ficam de guarda ao redor do amigo escolhido. se só tem 1 amigo no time
+nem precisa selecionar. e os servos atacam qualquer inimigo por
+perto"). Liga a ordem e:
+- **0 aliados no time agora**: avisa e desliga a ordem sozinha (não
+  tem quem proteger).
+- **1 aliado**: seleciona ele sozinho, sem perguntar.
+- **2+ aliados**: abre um painel pra escolher (botão grande por nome)
+  — funciona igual a toque, clique de mouse, Tab+Enter de teclado e
+  D-pad+confirmar de controle, porque é o MESMO sistema de botão/painel
+  que toda outra escolha do jogo já usa (Mesa de Guerra, Esquadrão
+  etc.), em vez de detectar clique/toque em cima do personagem no
+  mundo — essa segunda forma pediria um caminho de seleção TOTALMENTE
+  separado só pra quem joga sem mouse/toque (teclado/controle sem
+  cursor), então ficou de fora por ora; dá pra revisitar se o Caio
+  quiser a seleção em cima do personagem de verdade.
+
+Uma vez escolhido, os servos abandonam o dono de verdade: formação vira
+um anel em volta do aliado (não do dono), a escolha de alvo usa a
+distância até o ALIADO em vez do dono (sem freio de distância — "ataca
+qualquer inimigo por perto"), a coleira anti-perdido passa a rondar o
+aliado, e nenhuma emergência de resgate/defesa do DONO (agarrão, vida
+baixa, bloquear magia) se aplica mais enquanto a ordem estiver ligada.
+Usa a mesma ponte online (`window.__onlJogadoresNaLuta`) que já
+alimenta a ficha de avaliação do Cavaleiro das Trevas — zero protocolo
+novo.
+
+**Evitar inimigos a todo custo** (Caio: "colca uma ordem de evitar
+inimigos a todo custo. eles ate abandonam o jogador e ficam só
+evitando se encontrar com inimigos tentando ficar o mais distante
+possivel até a proxima ordem"). Nenhum alvo é escolhido (nem magia é
+conjurada), a coleira de distância não vale, e o movimento vira fuga
+pura: foge de quem estiver mais perto tentando ficar o mais longe
+possível; sem ninguém por perto, fica parado. Pedido explícito pra
+cobrir também a arena de duelo ("toda essa inteligencia de ordens tem
+q funcionar n só nas masmoraas mas na arena de duelo tbm") —
+`pickDuelServantTarget` (a IA separada da arena) recebeu o mesmo
+bloqueio.
+
+Ambas as ordens entram no grupo "Formação"/"Sobrevivência" e conflitam
+com o que não faz mais sentido junto (Proteger aliado desliga Ficar
+colado/Espalhar/Avançar; Evitar desliga Recuar com vida baixa/Nunca
+recuar). `test/servos-ia.js` cobre as duas.
+
+## 2026-12-22 (parte 42) — Roda de ordens no controle: só girar abre e mira, clique confirma e fecha
+
+Refinamento sobre o gesto de controle da parte 40/41 (que já tinha
+virado "dois toques" pra não forçar o eixo de clique do analógico).
+Caio pediu mais um passo: "quando o user girar o analógico ela já
+aperece sem ter q apertar", "fica sempre na última posição do giro...
+mesmo q ele solte fica no último selecionado", "ativa só quando o
+jogador confirma apertando o analógico e a roleta some tbm". Agora:
+
+- **Girar sozinho abre** o disco — sem clicar em nada primeiro.
+- **A mira só atualiza enquanto o stick estiver inclinado de
+  verdade**; voltando ao centro, o último gomo mirado continua
+  marcado (não reseta pra "nenhum").
+- **Só o clique (R3) confirma e fecha** o disco, aplicando o gomo que
+  estava mirado por último.
+
+Continua sem jamais precisar segurar o clique enquanto gira (o motivo
+original de trocar de "segurar e girar" pra isso).
+
+## 2026-12-22 (parte 41) — Servo com ordem agressiva não recusa mais alvo longe
+
+Caio: "vi que os subordinados tem limite de distancia q pode ficar do
+jogador, olha se o jogador quer que eles ataquem n tem pq ter limite
+de distancia, melhora isso ai". Dois freios de distância incondicionais
+em `updateServants`:
+
+1. **`pickServantTarget` recusava alvo novo** (devolvia `null`, servo
+   fica parado) sempre que o candidato estava a mais de 470px do
+   jogador E o servo a mais de 210px dele, A MENOS que já fosse
+   "urgente" (resgate de agarrão, Defender com vida baixa, ou Focar o
+   forte contra um chefe) — nenhuma ordem de agressividade normal
+   (Avançar, Nunca recuar) furava esse freio, então um servo "Nunca
+   recuar" ainda recusava ir atrás de um arqueiro longe.
+2. **A coleira anti-perdido** (`dist(s, player) > 560` → teleporta de
+   volta pro dono) não checava se o servo tinha alvo de verdade — um
+   servo no meio de uma perseguição legítima (não travado, com alvo
+   vivo) podia ser puxado de volta no meio do trabalho.
+
+Os dois agora respeitam a intenção do jogador: `advance`/
+`neverRetreat` ligadas tornam o alvo "urgente" (sem freio de distância
+na escolha), e a coleira só puxa de volta quem não tem alvo nenhum —
+quem está perseguindo de verdade (com alvo vivo e sem estar travado)
+não é mais interrompido. Travar continua resgatando mesmo com alvo
+(travado é travado, a sala tem parede própria que já limita até onde
+dá pra perseguir). `test/servos-ia.js` cobre os dois pontos.
+
+## 2026-12-22 (parte 40) — Roda de ordens em combate, esquecimento do Cavaleiro vira adaptativo, HUD mostra alma e contagem do lobby
+
+**Roda de ordens** (atalho tático, Caio: "poderia usar isso pra o jogador dar
+ordens durante a batalha não só antes de entrar em uma"): inspirado numa
+roda de arma de FPS que o Caio mandou de referência. Segura um botão
+— tecla **T**, ícone no HUD (clique/toque), botão de toque arrastável
+ou **R3** no controle — e um disco abre **sempre centralizado na tela**
+(não onde o dedo tocou: "não deveria aparecer centralizado... como nos
+jogos de FPS?"), com o fundo borrando e escurecendo atrás (obrigatório,
+não é opção). Mirar um gomo com mouse/dedo/analógico direito (relativo
+ao centro da tela) e soltar confirma; soltar perto do centro cancela
+sem mudar nada. 8 ordens situacionais, reaproveitando 100% o sistema
+que já existia (`ARMY_ORDER_DEFS`/`setArmyOrder`/`armyOrders` da Mesa
+de Guerra — aqui só é outra porta de entrada mais rápida, sem abrir o
+painel inteiro): Ficar perto / Espalhar / Avançar (formação, conflitam
+entre si), Focar o forte, Recuar / Não recuar (conflitam), Guardar
+magia / Magia já (conflitam). Gomos coloridos por grupo pra leitura
+sem precisar ler o texto.
+
+A primeira versão (cartõezinhos retangulares espalhados) saiu feia
+("essa roda de ordens tá feia que dói") — refeita como disco de
+verdade: nós circulares, anel pontilhado, ponteiro apontando pro gomo
+mirado, centro mostrando o nome por extenso. Dois bugs reais pegos no
+caminho: (1) o botão de HUD/toque abria a roda ANCORADA no ponto do
+toque, não no centro — corrigido pra sempre centralizar, inclusive
+recomputando a toda abertura (tela pode ter sido redimensionada desde
+a última vez); (2) a mira do controle (analógico direito, -1..1) e a
+mira de toque/mouse (distância em pixels até o centro) iam pro MESMO
+cálculo de zona-morta/ângulo, que comparava a magnitude do controle
+(no máximo ~1) contra um limiar calibrado em pixels (~21) — ou seja, o
+controle NUNCA mirava gomo nenhum, por mais que inclinasse o
+analógico. Corrigido escalando o vetor do analógico pelo raio do disco
+antes de calcular, caindo na mesma conta que toque/mouse já usavam.
+
+**Esquecimento do Cavaleiro das Trevas vira adaptativo ao ritmo de cada
+jogador** (Caio: "depende da velocidade atual de progressão de cada
+jogador, vc poderia criar um algoritimo q vê isso e decide" — depois
+de eu sugerir baixar o número fixo de 100 pra 60 níveis). Em vez de um
+número fixo de níveis, o jogo mede quantos **níveis por hora real** o
+jogador ganha (com média móvel, 35% amostra nova / 65% histórico, pra
+uma sessão fora da curva não bagunçar a conta — e ignora revisitas a
+menos de 5 minutos de distância, que é ruído, não ritmo), e converte
+uma meta fixa de **~3 horas de jogo** nesse ritmo em número de níveis.
+Quem evolui rápido (passaria de 100 níveis numa tarde) ganha um limiar
+maior; quem evolui devagar (levaria meses pra isso) ganha um limiar
+menor — nos dois casos o Cavaleiro esquece depois de mais ou menos a
+mesma fatia real de tempo jogado, não a mesma contagem de níveis. Piso
+de 20 e teto de 150 níveis pra nunca virar "esquecimento de
+brincadeira" nem "nunca mais". `test/cavaleiro.js` reimplementa a
+conta e testa ritmo rápido/devagar/sem-amostra e os dois limites.
+
+**HUD**: pill de **Fragmento de Alma** do lado do ouro (Caio: "mostra
+na ui quantos fragmentos da alma o jogador tem ali do lado das
+moedas") — só aparece quando o jogador tem pelo menos 1 (senão é
+poluição visual pra quem nunca tocou em necromancia). E no lobby, um
+chip novo mostra **quantos jogadores estão visíveis ali agora** (Caio:
+"no lobby mostra ali na ui quantos jogadores estão no server") —
+reaproveita `onlRemotos`, a lista que o servidor já mantém de quem
+está visível pra você (exclui quem já entrou numa masmorra/duelo, += 1
+de você mesmo).
+
+**Dois bugs reais achados testando com controle de verdade no PC**
+(Caio: "a ui la embaixo oh, ta com controle mas ela ainda ta no
+formato de teclado"): a dica de controles do rodapé (e HUD de
+arma/magia/título de botão) só trocava de teclado pra controle dentro
+do editor de teclas — nunca durante o jogo em si, então o rodapé
+ficava preso mostrando "W A S D" mesmo com o jogador jogando de
+controle o tempo todo. `refreshControlLabels()` agora roda na hora que
+`controleEhInputAtivo()` muda de valor (checado a cada leitura de
+controle/tecla real, só dispara de verdade na TRANSIÇÃO, não a cada
+quadro). E a roda de ordens não dizia qual botão soltar pra confirmar
+— o centro do disco agora mostra "solta R3"/"solta T"/"solta o botão"
+conforme a fonte que abriu ela.
+
+### Mais dois bugs achados testando ao vivo (print do jogador)
+
+**Chip de contagem virou uma caixa gigante cobrindo a tela.** Reusei
+sem querer o nome de classe `onl-contagem`, que já existia pra outra
+coisa inteiramente (overlay de contagem regressiva em tela cheia, com
+`position:absolute;inset:0;display:grid`) — meu chip novo herdou essa
+regra e esticou por cima de tudo. Renomeado pra `onl-lobby-count`,
+nome que não colide com nada.
+
+**Controle: abrir a roda segurando o clique do analógico direito
+(R3) enquanto gira o PRÓPRIO analógico é ruim pro hardware** (Caio:
+"isso pode fazer o jogador quebrar o analógico, faça com que ele só
+precise girar") — segurar o botão de clique e torcer o mesmo eixo ao
+mesmo tempo força o mecanismo de clique de um jeito que não é pra
+onde ele foi desenhado. Trocado pra **dois toques**: aperta R3 uma vez
+pra abrir, gira o analógico à vontade sem segurar nada (o giro sozinho
+já mira o gomo), aperta R3 de novo pra confirmar o que tiver mirado
+(ou cancela, se ainda tiver no centro). Teclado/mouse/toque continuam
+segura-solta como antes — ali não existe risco de hardware.
 ## 2026-12-22 (parte 39) — Polimento mobile: esquadrão em grade de ícones e Mesa de Guerra menos apertada
 
 Caio: "passe por cada mesa no lobby e veja a ui no mobile e deixe

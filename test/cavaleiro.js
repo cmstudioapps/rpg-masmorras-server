@@ -14,8 +14,8 @@ assert(html.includes('puzzle:"placas"') && html.includes('puzzle:"alavanca"') &&
        html.includes('puzzle:"desarmar"'));
 assert(html.includes('{ name:"Pátio do Cavaleiro", foes:["cavaleiro"] }'));
 assert(/dungeon:"cavaleiro",x:1290/.test(html), "portal no lobby");
-assert(html.includes('online.js?v=20261221b'), "cache-bust 20261221b");
-assert(!html.includes('online.js?v=20261220ae'), "cache-bust subiu do 20261221a");
+assert(html.includes('online.js?v=20261222a'), "cache-bust 20261222a");
+assert(!html.includes("online.js?v=20261221b"), "cache-bust subiu do 20261221b");
 
 /* escala pela ficha: 46 pancadas boas, derruba em ~6,5 */
 const escala = (somaDano, maiorVida) => ({
@@ -197,9 +197,31 @@ console.log("cavaleiro: portal/puzzle/escala/aprendizado/ilusão/cavalo/" +
             "rolagem/levantar-aprendido/prisão/memória/replicação/regeneração/vínculo/invocação OK");
 
 /* PR #2 partes 30-32: bloqueio total, domínio, teto, aviso, pets */
-assert(html.includes("CAVALEIRO_ESQUECE_A_CADA_NIVEIS = 100"));
 assert(html.includes("cavaleiroMagiasLembradas"), "lembra várias magias");
 assert(html.includes("nivelUltimaVisita"));
+/* parte 40: esquecimento adaptativo ao ritmo de progressão de cada
+ * jogador (níveis/hora), não mais um número fixo de níveis */
+assert(html.includes("function cavaleiroLimiarEsquecimento") &&
+       html.includes("function cavaleiroAtualizarRitmo") &&
+       html.includes("nivelPorHoraMedia") &&
+       html.includes("CAVALEIRO_ESQUECE_HORAS_ALVO"),
+       "limiar de esquecimento vira do ritmo do jogador, não fixo");
+/* mesma conta reimplementada aqui: jogador rápido ganha limiar maior
+ * (mesmo recorte de ~3h reais vira mais níveis pra ele), devagar ganha
+ * menor, e os dois têm piso/teto pra nunca virar "de brincadeira" nem
+ * "nunca mais" */
+{
+  const HORAS_ALVO = 3, MIN = 20, MAX = 150, PADRAO = 70;
+  const limiar = (nivelPorHoraMedia) =>
+    Math.min(MAX, Math.max(MIN, nivelPorHoraMedia > 0
+      ? Math.round(nivelPorHoraMedia * HORAS_ALVO) : PADRAO));
+  assert.strictEqual(limiar(0), PADRAO, "sem amostra ainda: usa o padrão");
+  const rapido = limiar(80), devagar = limiar(4);
+  assert(rapido > devagar, "jogador rápido tem limiar maior que o devagar");
+  assert.strictEqual(rapido, MAX, "ritmo extremo trava no teto");
+  assert.strictEqual(devagar, MIN, "ritmo baixo trava no piso");
+  assert.strictEqual(limiar(20), 60, "ritmo médio vira ~3h dele em níveis");
+}
 assert(html.includes("cavaleiroAtacarControlado") &&
        html.includes("CAVALEIRO_DOMINIO_GOLPE_FRACAO_VIDA = 0.05") &&
        html.includes("CAVALEIRO_DOMINIO_GOLPE_INTERVALO = 1.1") &&

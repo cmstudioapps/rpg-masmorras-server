@@ -16,7 +16,7 @@
   "scripts": {
     "start": "node server.js & cm-tunnel --yes",
     "start:online": "node scripts/start.js",
-    "test": "node test/contas-perfil.js && node test/migracao-sqlite.js && node test/presenca-time.js && node test/portal-relay.js && node test/voz.js && node test/cliente-smoke.js && node test/estatico-gzip.js && node test/servidor-local.js && node test/descoberta-rede.js && node test/sincronizacao.js && node test/login-viajante.js && node test/rede-global.js && node test/sessao-lembrada.js && node test/magia-lobby.js && node test/rede-adaptativa.js && node test/rede-navegador.js && node test/tropa-guardada.js && node test/rei-demonio.js && node test/evolucao-rei.js && node test/cavaleiro.js && node test/conta-nova.js"
+    "test": "node test/contas-perfil.js && node test/migracao-sqlite.js && node test/presenca-time.js && node test/portal-relay.js && node test/voz.js && node test/cliente-smoke.js && node test/estatico-gzip.js && node test/servidor-local.js && node test/descoberta-rede.js && node test/sincronizacao.js && node test/login-viajante.js && node test/rede-global.js && node test/sessao-lembrada.js && node test/magia-lobby.js && node test/rede-adaptativa.js && node test/rede-navegador.js && node test/tropa-guardada.js && node test/rei-demonio.js && node test/evolucao-rei.js && node test/cavaleiro.js && node test/conta-nova.js && node test/servos-ia.js"
   },
   "version": "1.0.0"
 }

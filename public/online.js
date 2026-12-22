@@ -1044,6 +1044,9 @@ onlHudEl.innerHTML =
   '<span class="onl-ping" id="onlPing" hidden></span>' +
   '<span class="onl-salvo" id="onlSalvo"></span>' +
   '<button type="button" class="onl-sair" id="onlSairBtn">Sair</button></div>' +
+  '<div class="onl-chip onl-lobby-count" id="onlChipContagem" hidden>' +
+  '<span class="onl-ponto on"></span>' +
+  '<span id="onlContagemTxt"></span></div>' +
   '<div class="onl-chip onl-time" id="onlChipTime" hidden>' +
   '<button type="button" class="onl-time-cab" id="onlTimeCab">Time</button>' +
   '<div class="onl-time-lista" id="onlTimeLista"></div></div>' +
@@ -1165,10 +1168,25 @@ function onlStatusConexao(){
   }
   else if (onlPingMedio == null && onlAgora() - onlPingEnviadoEm > 1500)
     setTimeout(onlPingar, 300);
+  onlAtualizarContagemOnline();
 }
 function onlStatusSalvo(txt){
   var elx = onlEl("onlSalvo");
   if (elx) elx.textContent = txt || "";
+}
+/* contagem de jogadores no lobby (Caio, 2026-12-22): "quantos jogadores
+ * estão no server" — onlRemotos já é exatamente essa lista (o servidor
+ * só manda quem tá visível pra você: ninguém que já entrou numa
+ * masmorra/duelo aparece aqui, então o número é "quem eu vejo mexendo
+ * no lobby agora", não a conexão bruta do processo inteiro). +1 é você
+ * mesmo, que não entra em onlRemotos (isso aqui só guarda os OUTROS). */
+function onlAtualizarContagemOnline(){
+  var chip = onlEl("onlChipContagem"), txt = onlEl("onlContagemTxt");
+  if (!chip || !txt) return;
+  if (!onlConectado){ chip.hidden = true; return; }
+  var n = Object.keys(onlRemotos).length + 1;
+  txt.textContent = n === 1 ? "só você no lobby" : n + " jogadores no lobby";
+  chip.hidden = false;
 }
 
 /* ---------------- ping na tela ----------------
@@ -3837,6 +3855,7 @@ function onlTratarMensagem(msg){
         if (onlCartaoToken === token) onlFecharCartao();
       });
       onlVerificarEspectador();
+      onlAtualizarContagemOnline();
       break;
     case "aviso":
       if (msg.mensagem){
