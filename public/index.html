@@ -6572,26 +6572,25 @@ function lerGamepad(){
   var rx = padLerEixo(gp, 2), ry = padLerEixo(gp, 3);
   var rm = Math.sqrt(rx*rx + ry*ry);
   padAim.x = rx; padAim.y = ry; padAim.magnitude = rm < padDeadzone ? 0 : rm;
-  /* R3 (clique do analógico direito) é só um TOQUE — abre na primeira
-   * borda de subida, confirma na próxima. NUNCA precisa ficar segurado
-   * enquanto gira o analógico: clicar e girar o MESMO stick ao mesmo
-   * tempo força o eixo de clique e pode gastar o analógico (Caio,
-   * 2026-12-22: "isso pode fazer o jogador quebrar o analógico, faça
-   * com que ele só precise girar"). O giro em si, sozinho, nunca
-   * precisa de botão nenhum pressionado — só os dois toques (abrir e
-   * confirmar) usam o clique, e nenhum dos dois acontece no meio de
-   * girar o stick. */
+  /* controle: girar o analógico direito ABRE sozinho (sem precisar de
+   * clique nenhum — ver histórico abaixo), a mira fica PRESA na última
+   * direção mesmo quando o stick volta pro centro (Caio, 2026-12-22:
+   * "mesmo q ele solte fica no último selecionado"), e só o CLIQUE
+   * (R3) confirma e fecha o disco. Nunca precisa segurar o clique
+   * enquanto gira: clicar e girar o MESMO stick ao mesmo tempo força o
+   * eixo de clique e desgasta o analógico — aqui girar nunca pede
+   * botão nenhum, e o clique nunca precisa ficar segurado. */
   var r3Pressionado = padBotaoPressionado(gp, 11);
-  if (r3Pressionado && !padR3Antes){
-    if (!ordersWheelOpen && state === "playing") openOrdersWheel("gamepad");
-    else if (ordersWheelOpen && ordersWheelSource === "gamepad") confirmOrdersWheel();
+  if (!ordersWheelOpen && rm > padDeadzone && state === "playing")
+    openOrdersWheel("gamepad");
+  if (ordersWheelOpen && ordersWheelSource === "gamepad"){
+    /* só atualiza a mira enquanto o stick estiver de verdade inclinado;
+     * voltando ao centro, o último gomo mirado continua valendo */
+    if (rm > padDeadzone)
+      updateOrdersWheelFromVector(rx * ordersWheelRadius, ry * ordersWheelRadius);
+    if (r3Pressionado && !padR3Antes) confirmOrdersWheel();
   }
   padR3Antes = r3Pressionado;
-  /* rx/ry são -1..1 (stick cru); o resto da roda trabalha em pixels
-   * (distância até a âncora), então escala pelo raio do disco pra cair
-   * na MESMA conta de zona-morta/ângulo que toque e mouse usam */
-  if (ordersWheelOpen && ordersWheelSource === "gamepad")
-    updateOrdersWheelFromVector(rx * ordersWheelRadius, ry * ordersWheelRadius);
   var algumBotao = false;
   for (var bi = 0; bi < gp.buttons.length; bi++)
     if (padBotaoPressionado(gp, bi)){ algumBotao = true; break; }

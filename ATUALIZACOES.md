@@ -7,6 +7,25 @@ mudança, não só o que foi feito.
 
 ---
 
+## 2026-12-22 (parte 42) — Roda de ordens no controle: só girar abre e mira, clique confirma e fecha
+
+Refinamento sobre o gesto de controle da parte 40/41 (que já tinha
+virado "dois toques" pra não forçar o eixo de clique do analógico).
+Caio pediu mais um passo: "quando o user girar o analógico ela já
+aperece sem ter q apertar", "fica sempre na última posição do giro...
+mesmo q ele solte fica no último selecionado", "ativa só quando o
+jogador confirma apertando o analógico e a roleta some tbm". Agora:
+
+- **Girar sozinho abre** o disco — sem clicar em nada primeiro.
+- **A mira só atualiza enquanto o stick estiver inclinado de
+  verdade**; voltando ao centro, o último gomo mirado continua
+  marcado (não reseta pra "nenhum").
+- **Só o clique (R3) confirma e fecha** o disco, aplicando o gomo que
+  estava mirado por último.
+
+Continua sem jamais precisar segurar o clique enquanto gira (o motivo
+original de trocar de "segurar e girar" pra isso).
+
 ## 2026-12-22 (parte 41) — Servo com ordem agressiva não recusa mais alvo longe
 
 Caio: "vi que os subordinados tem limite de distancia q pode ficar do
