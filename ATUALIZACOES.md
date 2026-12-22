@@ -81,6 +81,26 @@ quadro). E a roda de ordens não dizia qual botão soltar pra confirmar
 — o centro do disco agora mostra "solta R3"/"solta T"/"solta o botão"
 conforme a fonte que abriu ela.
 
+### Mais dois bugs achados testando ao vivo (print do jogador)
+
+**Chip de contagem virou uma caixa gigante cobrindo a tela.** Reusei
+sem querer o nome de classe `onl-contagem`, que já existia pra outra
+coisa inteiramente (overlay de contagem regressiva em tela cheia, com
+`position:absolute;inset:0;display:grid`) — meu chip novo herdou essa
+regra e esticou por cima de tudo. Renomeado pra `onl-lobby-count`,
+nome que não colide com nada.
+
+**Controle: abrir a roda segurando o clique do analógico direito
+(R3) enquanto gira o PRÓPRIO analógico é ruim pro hardware** (Caio:
+"isso pode fazer o jogador quebrar o analógico, faça com que ele só
+precise girar") — segurar o botão de clique e torcer o mesmo eixo ao
+mesmo tempo força o mecanismo de clique de um jeito que não é pra
+onde ele foi desenhado. Trocado pra **dois toques**: aperta R3 uma vez
+pra abrir, gira o analógico à vontade sem segurar nada (o giro sozinho
+já mira o gomo), aperta R3 de novo pra confirmar o que tiver mirado
+(ou cancela, se ainda tiver no centro). Teclado/mouse/toque continuam
+segura-solta como antes — ali não existe risco de hardware.
+
 ## 2026-12-22 (parte 38) — Segunda perda de progresso da mesma conta: causa diferente, proteção de verdade desta vez
 
 Caio: "Aconteceu de novo, Claude. O mesmo jogador perdeu tudo." A conta

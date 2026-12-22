@@ -6544,6 +6544,7 @@ var padDigital = { up:false, down:false, left:false, right:false,
 var padStick = { x:0, y:0, magnitude:0 };
 var padAim = { x:0, y:0, magnitude:0 };
 var padBotoesAntes = {};
+var padR3Antes = false;
 var padMenuAntes = { up:false, down:false };
 var PAD_BOTAO_ACAO = { 0:"attack", 1:"dash", 2:"interact", 3:"potion",
                        4:"spell1", 5:"spell2", 6:"spell3", 7:"servo",
@@ -6571,11 +6572,21 @@ function lerGamepad(){
   var rx = padLerEixo(gp, 2), ry = padLerEixo(gp, 3);
   var rm = Math.sqrt(rx*rx + ry*ry);
   padAim.x = rx; padAim.y = ry; padAim.magnitude = rm < padDeadzone ? 0 : rm;
-  /* R3 (clique do analógico direito) segura a roda de ordens; o próprio
-   * analógico direito (já usado pra mirar) mira o gomo também aqui */
+  /* R3 (clique do analógico direito) é só um TOQUE — abre na primeira
+   * borda de subida, confirma na próxima. NUNCA precisa ficar segurado
+   * enquanto gira o analógico: clicar e girar o MESMO stick ao mesmo
+   * tempo força o eixo de clique e pode gastar o analógico (Caio,
+   * 2026-12-22: "isso pode fazer o jogador quebrar o analógico, faça
+   * com que ele só precise girar"). O giro em si, sozinho, nunca
+   * precisa de botão nenhum pressionado — só os dois toques (abrir e
+   * confirmar) usam o clique, e nenhum dos dois acontece no meio de
+   * girar o stick. */
   var r3Pressionado = padBotaoPressionado(gp, 11);
-  if (r3Pressionado && !ordersWheelOpen && state === "playing") openOrdersWheel("gamepad");
-  else if (!r3Pressionado && ordersWheelOpen && ordersWheelSource === "gamepad") confirmOrdersWheel();
+  if (r3Pressionado && !padR3Antes){
+    if (!ordersWheelOpen && state === "playing") openOrdersWheel("gamepad");
+    else if (ordersWheelOpen && ordersWheelSource === "gamepad") confirmOrdersWheel();
+  }
+  padR3Antes = r3Pressionado;
   /* rx/ry são -1..1 (stick cru); o resto da roda trabalha em pixels
    * (distância até a âncora), então escala pelo raio do disco pra cair
    * na MESMA conta de zona-morta/ângulo que toque e mouse usam */
@@ -6655,16 +6666,21 @@ function padLimpar(){
     }
   });
   padBotoesAntes = {};
+  padR3Antes = false;
   padMenuAntes.up = false; padMenuAntes.down = false;
 }
 /* ===== roda de ordens (Caio, 2026-12-22) =====
  * Atalho rápido pra trocar ordem do exército NO MEIO DA LUTA sem abrir
- * a Mesa de Guerra inteira — segura o botão/tecla/gatilho, mira um
- * gomo (mouse/dedo/analógico direito), solta pra confirmar. Reaproveita
- * 100% as ordens que já existem (ARMY_ORDER_DEFS/setArmyOrder/
- * armyOrders): aqui só troca a UI de acesso, o comportamento de cada
- * ordem e os conflitos (ex.: formação) já são os mesmos da Mesa de
- * Guerra, então ligar uma pelo disco desliga a conflitante automático. */
+ * a Mesa de Guerra inteira. Teclado/mouse/toque: segura o botão/tecla,
+ * mira um gomo, solta pra confirmar. Controle: dois TOQUES em R3 (abre
+ * / confirma) — nunca segurado, porque segurar o clique do analógico
+ * enquanto gira o próprio analógico força o eixo de clique e desgasta
+ * o stick; o giro sozinho, sem nenhum botão pressionado, já mira o
+ * gomo. Reaproveita 100% as ordens que já existem (ARMY_ORDER_DEFS/
+ * setArmyOrder/armyOrders): aqui só troca a UI de acesso, o
+ * comportamento de cada ordem e os conflitos (ex.: formação) já são
+ * os mesmos da Mesa de Guerra, então ligar uma pelo disco desliga a
+ * conflitante automático. */
 var ORDERS_WHEEL_IDS = ["close", "spread", "advance", "focusBoss",
                         "retreatLow", "neverRetreat", "saveMagicBoss", "magicAsap"];
 /* rótulo curto pro disco (o label cheio de ARMY_ORDER_DEFS é frase
@@ -6719,16 +6735,21 @@ function renderOrdersWheel(){
     html += '<div class="orders-wheel-pointer" style="left:' + cx + "px;top:" + cy +
       "px;width:" + (radius - 48) + "px;transform:rotate(" + pontAng + 'deg)"></div>';
   }
-  var soltarRotulo = ordersWheelSource === "gamepad" ? "R3"
+  /* controle não "solta" nada — é toque único de abrir e toque único de
+   * confirmar, o giro sozinho nunca precisa de botão (ver lerGamepad) */
+  var noGamepad = ordersWheelSource === "gamepad";
+  var verboConfirmar = noGamepad ? "aperta" : "solta";
+  var soltarRotulo = noGamepad ? "R3"
     : ordersWheelSource === "teclado" ? keyBindings.ordersWheel.label
     : "o botão";
   html += '<div class="orders-wheel-center' + (ordersWheelIndex < 0 ? " empty" : "") +
     '" style="left:' + cx + "px;top:" + cy + 'px">' +
     (ordersWheelIndex >= 0
       ? "<b>" + esc(ORDERS_WHEEL_SHORT[defs[ordersWheelIndex].id] ||
-        defs[ordersWheelIndex].label) + "</b><small>solta " + esc(soltarRotulo) +
-        " pra confirmar</small>"
-      : "Mira um gomo<small>solta " + esc(soltarRotulo) + " no centro cancela</small>") + "</div>";
+        defs[ordersWheelIndex].label) + "</b><small>" + esc(verboConfirmar) + " " +
+        esc(soltarRotulo) + " pra confirmar</small>"
+      : "Mira um gomo<small>" + esc(verboConfirmar) + " " + esc(soltarRotulo) +
+        " no centro cancela</small>") + "</div>";
   html += defs.map(function(o, i){
     var ang = -Math.PI / 2 + (i / n) * Math.PI * 2;
     var x = cx + Math.cos(ang) * radius;

@@ -1044,7 +1044,7 @@ onlHudEl.innerHTML =
   '<span class="onl-ping" id="onlPing" hidden></span>' +
   '<span class="onl-salvo" id="onlSalvo"></span>' +
   '<button type="button" class="onl-sair" id="onlSairBtn">Sair</button></div>' +
-  '<div class="onl-chip onl-contagem" id="onlChipContagem" hidden>' +
+  '<div class="onl-chip onl-lobby-count" id="onlChipContagem" hidden>' +
   '<span class="onl-ponto on"></span>' +
   '<span id="onlContagemTxt"></span></div>' +
   '<div class="onl-chip onl-time" id="onlChipTime" hidden>' +
