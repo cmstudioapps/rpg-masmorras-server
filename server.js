@@ -414,6 +414,22 @@ const SERVIDOR_GLOBAL = (process.env.SERVIDOR_GLOBAL ||
 const SYNC_DEBOUNCE_MS = Number(process.env.SYNC_DEBOUNCE_MS || 3000);
 const hashTexto = t => crypto.createHash('sha256').update(String(t)).digest('hex');
 const hashPerfilTexto = texto => hashTexto(texto || 'null');
+/* Regressão catastrófica (Caio, 2026-12-22): uma conta de verdade (speyci,
+ * nível 448) caiu pra nível 1 duas vezes — a primeira por um bug de
+ * sincronização (corrigido), a segunda por um PUT em /api/sync/perfil
+ * que passou no CAS (hash bateu) mas trazia um perfil muito mais fraco
+ * que o atual. CAS garante que ninguém mexeu NO MEIO do caminho, não que
+ * o conteúdo faz sentido — então isso aqui é a segunda trava: perfil
+ * grande de verdade (>1000 caracteres — tem progresso real) encolhendo
+ * pra menos de 40% do tamanho não é sincronização normal, é alguém
+ * empurrando um perfil novo/vazio por engano ou com o lado errado.
+ * Limiar propositalmente frouxo: nunca trava perda normal de item/ouro
+ * gastando, só o "virou conta nova" que não devia acontecer sozinho. */
+function pareceRegressaoCatastrofica(perfilAtualStr, perfilNovoStr) {
+  const atualLen = perfilAtualStr ? perfilAtualStr.length : 0;
+  const novoLen = perfilNovoStr ? perfilNovoStr.length : 0;
+  return atualLen > 1000 && novoLen < atualLen * 0.4;
+}
 const stmtSync = {
   buscarLigacao: db.prepare('SELECT * FROM sincronizacao WHERE username_key = ?'),
   salvarLigacao: db.prepare(`INSERT INTO sincronizacao
@@ -505,6 +521,11 @@ async function sincronizarConta(key) {
 }
 function resolverConflitoSync(key, conta, remotoDados) {
   const agora = new Date().toISOString();
+  if (pareceRegressaoCatastrofica(conta.progresso, JSON.stringify(remotoDados.perfil))) {
+    console.log(`[sync] ${key}: conflito recusado — o lado remoto parecia ` +
+      `uma regressão suspeita, local mantido`);
+    return { estado: 'conflito-recusado' };
+  }
   const textoAviso = 'Teu progresso mudou no servidor do jogo e aqui ao ' +
     'mesmo tempo, recruta. Valeu o do servidor do jogo; a cópia daqui ' +
     'ficou guardada no servidor local.';
@@ -923,9 +944,29 @@ async function tratarApi(req, res, url) {
         if (dados.baseHash !== hashAtual)
           return enviarJson(res, 409, { ok: false, erro: 'conflito',
             perfil: perfilAtual, hash: hashAtual });
+        const perfilAtualTexto = JSON.stringify(perfilAtual);
+        const perfilNovoTexto = JSON.stringify(dados.perfil);
+        if (pareceRegressaoCatastrofica(perfilAtualTexto, perfilNovoTexto)) {
+          console.log(`[sync] ${registro.username_key}: PUT recusado — ` +
+            `regressão suspeita (${perfilAtualTexto.length} -> ${perfilNovoTexto.length} caracteres)`);
+          return enviarJson(res, 409, { ok: false, erro: 'regressao-suspeita',
+            perfil: perfilAtual, hash: hashAtual });
+        }
         const agora = new Date().toISOString();
-        stmt.atualizarProgresso.run({ key: registro.username_key,
-          progresso: JSON.stringify(dados.perfil), agora });
+        // Arquiva o progresso atual antes de sobrescrever — mesma rede de
+        // segurança do PUT /api/perfil. Sem isso, um push via sync (PUT
+        // aqui) trocava o progresso sem deixar NENHUM rastro pra recuperar
+        // se o conteúdo recebido fosse mais fraco que o que já existia
+        // (aconteceu de verdade com uma conta: nível 448 -> nível 1, sem
+        // nenhum "legados" guardando o que se perdeu).
+        db.transaction(() => {
+          if (perfilAtual && typeof perfilAtual === 'object')
+            stmt.upsertLegadoMigracao.run({
+              token: 'sync-perfil-sobrescrito:' + registro.username_key + ':' + Date.now(),
+              perfil: conta.progresso });
+          stmt.atualizarProgresso.run({ key: registro.username_key,
+            progresso: JSON.stringify(dados.perfil), agora });
+        })();
         return enviarJson(res, 200, { ok: true,
           hash: hashPerfilTexto(JSON.stringify(dados.perfil)), atualizadoEm: agora });
       }

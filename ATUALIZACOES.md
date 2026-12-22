@@ -7,6 +7,46 @@ mudança, não só o que foi feito.
 
 ---
 
+## 2026-12-22 (parte 38) — Segunda perda de progresso da mesma conta: causa diferente, proteção de verdade desta vez
+
+Caio: "Aconteceu de novo, Claude. O mesmo jogador perdeu tudo." A conta
+`speyci` (restaurada na parte 32 pro nível 448) caiu de novo pra
+nível 1 — dessa vez por um bug **diferente** do da parte 32.
+
+**Causa:** `PUT /api/sync/perfil` (usado quando outro servidor/conta
+sincroniza o perfil) sobrescrevia `contas.progresso` direto, **sem
+arquivar o estado anterior em `legados`** — ao contrário do
+`PUT /api/perfil`, que já tinha essa rede de segurança desde sempre.
+Alguém empurrou um perfil quase vazio com um `baseHash` que bateu no
+CAS (então não era um bug de concorrência: o CAS fez o que promete,
+só que "hash bate" não quer dizer "conteúdo faz sentido"), e como
+não tinha arquivo, a queda não deixou nenhum rastro — diferente da
+primeira vez, onde o `legados` salvou tudo e a restauração foi
+trivial. Essa vez tive que reconstruir o estado bom a partir do
+último `sync-conflito` arquivado antes da queda (nível 448, intacto).
+
+**Duas correções, não uma:**
+1. `PUT /api/sync/perfil` agora arquiva o progresso atual em
+   `legados` antes de qualquer sobrescrita — mesmo padrão do
+   `/api/perfil`. Se isso acontecer de novo, não se perde nada.
+2. `pareceRegressaoCatastrofica(atual, novo)`: perfil grande de
+   verdade (>1000 caracteres — tem progresso real) encolhendo pra
+   menos de 40% do tamanho não é sincronização normal. Aplicada em
+   **dois** lugares: `PUT /api/sync/perfil` recusa com
+   `409 regressao-suspeita` em vez de aceitar; `resolverConflitoSync`
+   (o caminho da falha original da parte 32) mantém o lado local em
+   vez de aceitar um remoto catastroficamente mais fraco. Limiar
+   frouxo de propósito — nunca trava perda normal de ouro/item
+   gastando, só a queda de "virou conta nova" que não devia acontecer
+   sozinha. Testado em `test/sincronizacao.js`: perfil de 500 ouro
+   "recheado" pra passar de 1000 caracteres recusa uma troca por
+   `{ouro:1}` mesmo com CAS batendo, e o perfil grande continua
+   intacto depois.
+
+Conta restaurada pro nível 448 completo (ouro, armas, tudo) a partir
+do backup em `legados`, com confirmação do Caio antes da escrita e
+backup do `data/rpg.db` inteiro antes de qualquer coisa.
+
 ## 2026-12-21 (parte 36) — Remove a "brecha" do Cavaleiro das Trevas
 
 Caio, olhando a página dele na biblioteca: "n gosteu dessa fraqueza
