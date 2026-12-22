@@ -351,7 +351,7 @@
     display:flex;flex-direction:column;align-items:center;justify-content:center;
     gap:4px;text-align:center;padding:10px;font-family:"Luckiest Guy",serif;
     font-weight:400;font-size:15px;color:#ffe9a8;line-height:1.2;
-    text-shadow:1.5px 1.5px 0 #2a1a12}
+    text-shadow:1.5px 1.5px 0 #2a1a12;pointer-events:auto;cursor:pointer}
   .orders-wheel-center small{font-family:"Spectral",serif;font-weight:700;
     font-size:11px;color:#e8d5ae;text-shadow:none;line-height:1.25}
   .orders-wheel-center.empty{color:#c9b48a;font-family:"Spectral",serif;font-size:13px;font-weight:700}
@@ -360,7 +360,8 @@
     display:flex;align-items:center;justify-content:center;text-align:center;
     padding:6px;font-family:"Luckiest Guy",serif;font-weight:400;font-size:13px;
     line-height:1.15;text-shadow:1.5px 1.5px 0 rgba(42,26,18,.75);
-    box-shadow:0 4px 0 rgba(0,0,0,.42);transition:transform .08s ease}
+    box-shadow:0 4px 0 rgba(0,0,0,.42);transition:transform .08s ease;
+    pointer-events:auto;cursor:pointer}
   .orders-wheel-slot .ows-check{position:absolute;top:-4px;right:-4px;width:22px;height:22px;
     border-radius:50%;background:#3f9e4d;color:#fff8ec;font-size:13px;font-weight:800;
     display:flex;align-items:center;justify-content:center;border:2px solid #2a1a12;
@@ -6835,20 +6836,28 @@ function renderOrdersWheel(){
       "px;width:" + (radius - 48) + "px;transform:rotate(" + pontAng + 'deg)"></div>';
   }
   /* controle não "solta" nada — é toque único de abrir e toque único de
-   * confirmar, o giro sozinho nunca precisa de botão (ver lerGamepad) */
-  var noGamepad = ordersWheelSource === "gamepad";
-  var verboConfirmar = noGamepad ? "aperta" : "solta";
-  var soltarRotulo = noGamepad ? "R3"
+   * confirmar, o giro sozinho nunca precisa de botão (ver lerGamepad).
+   * Toque/mouse: a roda FICA na tela depois de abrir (Caio, 2026-12-22:
+   * "no mobile a roleta de ordens n segura na tela pro usuario clicar")
+   * — tocar direto num gomo confirma na hora; arrastar e soltar em cima
+   * de um gomo também confirma (gesto clássico de roda de arma), mas só
+   * tocar o botão sem arrastar NÃO fecha nada, fica esperando o toque
+   * no gomo. */
+  var ehGamepad = ordersWheelSource === "gamepad";
+  var ehToque = ordersWheelSource === "touch";
+  var verboConfirmar = ehGamepad ? "aperta" : ehToque ? "toca" : "solta";
+  var soltarRotulo = ehGamepad ? "R3"
     : ordersWheelSource === "teclado" ? keyBindings.ordersWheel.label
-    : "o botão";
+    : "um gomo";
   html += '<div class="orders-wheel-center' + (ordersWheelIndex < 0 ? " empty" : "") +
     '" style="left:' + cx + "px;top:" + cy + 'px">' +
     (ordersWheelIndex >= 0
       ? "<b>" + esc(ORDERS_WHEEL_SHORT[defs[ordersWheelIndex].id] ||
         defs[ordersWheelIndex].label) + "</b><small>" + esc(verboConfirmar) + " " +
-        esc(soltarRotulo) + " pra confirmar</small>"
-      : "Mira um gomo<small>" + esc(verboConfirmar) + " " + esc(soltarRotulo) +
-        " no centro cancela</small>") + "</div>";
+        (ehToque ? "aqui" : esc(soltarRotulo)) + " pra confirmar</small>"
+      : "Mira um gomo<small>" + (ehToque ? "toca o centro cancela"
+        : esc(verboConfirmar) + " " + esc(soltarRotulo) + " no centro cancela") +
+        "</small>") + "</div>";
   html += defs.map(function(o, i){
     var ang = -Math.PI / 2 + (i / n) * Math.PI * 2;
     var x = cx + Math.cos(ang) * radius;
@@ -6856,11 +6865,27 @@ function renderOrdersWheel(){
     var on = !!armyOrders[o.id];
     var cor = ORDERS_WHEEL_COLOR[o.id] || "#5a3c20";
     return '<div class="orders-wheel-slot' + (i === ordersWheelIndex ? " hot" : "") +
-      '" style="left:' + x + "px;top:" + y + "px;background:" + cor + '">' +
+      '" data-ows-idx="' + i + '" style="left:' + x + "px;top:" + y +
+      "px;background:" + cor + '">' +
       (on ? '<span class="ows-check">✓</span>' : "") +
       esc(ORDERS_WHEEL_SHORT[o.id] || o.label) + "</div>";
   }).join("");
   wrap.innerHTML = html;
+  wrap.querySelectorAll("[data-ows-idx]").forEach(function(elx){
+    elx.addEventListener("pointerdown", function(e){
+      e.preventDefault(); e.stopPropagation();
+      ordersWheelIndex = Number(elx.getAttribute("data-ows-idx"));
+      confirmOrdersWheel();
+    });
+  });
+  var centerEl = wrap.querySelector(".orders-wheel-center");
+  if (centerEl) centerEl.addEventListener("pointerdown", function(e){
+    e.preventDefault(); e.stopPropagation();
+    /* tocar o centro com um gomo já mirado CONFIRMA esse gomo (é o que
+     * o rótulo promete); sem nenhum gomo mirado ainda, cancela */
+    if (ordersWheelIndex >= 0) confirmOrdersWheel();
+    else cancelOrdersWheel();
+  });
 }
 function ordersWheelAngleToIndex(dx, dy){
   var mag = Math.sqrt(dx * dx + dy * dy);
@@ -6919,19 +6944,38 @@ window.addEventListener("pointermove", function(e){
 function wireOrdersWheelHoldButton(id){
   var b = document.getElementById(id);
   if (!b) return;
+  var pressX = 0, pressY = 0, arrastou = false;
   b.addEventListener("pointerdown", function(e){
     e.preventDefault(); e.stopPropagation();
     initAudio();
     if (e.pointerType === "touch") onTouchInput();
     if (editingControls) return;
+    if (ordersWheelOpen && ordersWheelSource === "touch"){
+      /* já tá aberta: este é o SEGUNDO toque no botão — confirma o que
+       * tiver mirado (atalho a mais além de tocar direto num gomo) */
+      confirmOrdersWheel();
+      return;
+    }
     try{ b.setPointerCapture(e.pointerId); }catch(err){}
+    pressX = e.clientX; pressY = e.clientY; arrastou = false;
     openOrdersWheel("touch");
   });
   b.addEventListener("pointermove", function(e){
-    if (ordersWheelOpen && ordersWheelSource === "touch")
-      updateOrdersWheelFromPoint(e.clientX, e.clientY);
+    if (!ordersWheelOpen || ordersWheelSource !== "touch") return;
+    if (Math.hypot(e.clientX - pressX, e.clientY - pressY) > 14) arrastou = true;
+    updateOrdersWheelFromPoint(e.clientX, e.clientY);
   });
-  function soltar(){ if (ordersWheelSource === "touch") confirmOrdersWheel(); }
+  /* só confirma no soltar se o dedo ARRASTOU de verdade (gesto clássico
+   * de roda de arma: aperta, arrasta até o gomo, solta). Um toque
+   * simples sem arrastar deixa a roda ABERTA na tela — antes um toque
+   * rápido abria e fechava no mesmo gesto sem dar tempo de escolher
+   * nada (Caio, 2026-12-22: "no mobile a roleta de ordens n segura na
+   * tela pro usuario clicar"); agora dá pra tocar um gomo depois, com
+   * calma, com a roda já parada na tela. */
+  function soltar(){
+    if (ordersWheelSource !== "touch" || !ordersWheelOpen) return;
+    if (arrastou) confirmOrdersWheel();
+  }
   b.addEventListener("pointerup", soltar);
   b.addEventListener("pointercancel", soltar);
   b.addEventListener("contextmenu", function(e){ e.preventDefault(); });
