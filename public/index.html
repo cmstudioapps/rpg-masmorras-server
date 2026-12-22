@@ -152,19 +152,30 @@
     background:rgba(255,255,255,.06);border:1px solid #57536e;border-radius:12px;padding:11px 20px;min-height:48px}
   .ghost-btn:hover{border-color:#e8b84b}
   .btn-row{display:flex;gap:10px;justify-content:center;flex-wrap:wrap;margin-top:14px}
-  /* esquadrão da masmorra: grade de cartões grandes pra tocar no celular */
-  .squad-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));
-    gap:10px;margin:12px 0;text-align:left;max-height:52dvh;overflow:auto;padding:4px}
-  .squad-card{min-height:76px;display:grid;grid-template-columns:56px minmax(0,1fr);
-    gap:10px;align-items:center;text-align:left;padding:9px;cursor:pointer;
+  /* esquadrão da masmorra: grade de ícones compacta (inspirada em tela de
+     seleção de campeão) — toca no ícone pra marcar/desmarcar, nome embaixo,
+     check no canto quando escolhido. Densa o bastante pra caber exército
+     grande sem rolar uma tela de cartão por vez. */
+  .squad-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(96px,1fr));
+    gap:10px;margin:12px 0;text-align:center;max-height:52dvh;overflow:auto;padding:4px}
+  .squad-card{min-height:auto;display:flex;flex-direction:column;align-items:center;
+    gap:4px;text-align:center;padding:8px 6px;cursor:pointer;
     background:#e9dcc0;color:#3a2a16;border:3px solid #2a1a12;
-    border-radius:6px 14px 7px 15px;box-shadow:0 4px 0 #241408;font-family:inherit}
-  .squad-card canvas{width:56px;height:56px;background:#2b1d3d;
-    border:3px solid #2a1a12;border-radius:50%}
-  .squad-card b{display:block;font-size:15.5px;line-height:1.15}
-  .squad-card small{display:block;font-size:12.5px;opacity:.85;line-height:1.3}
+    border-radius:10px;box-shadow:0 4px 0 #241408;font-family:inherit}
+  .squad-portrait{position:relative;width:68px;height:68px;margin:0 auto}
+  .squad-card canvas{width:68px;height:68px;background:#2b1d3d;
+    border:3px solid #2a1a12;border-radius:12px}
+  .squad-check{position:absolute;top:-6px;right:-6px;width:24px;height:24px;
+    border-radius:50%;background:#3f9e4d;color:#fff8ec;font-size:14px;font-weight:800;
+    display:flex;align-items:center;justify-content:center;border:2px solid #2a1a12}
+  .squad-boss-tag{position:absolute;bottom:-4px;left:50%;transform:translateX(-50%);
+    font-size:9.5px;font-weight:800;color:#fff8ec;background:#b3261e;border-radius:6px;
+    padding:1px 5px;border:1px solid #2a1a12;white-space:nowrap}
+  .squad-card b{display:block;font-size:13px;line-height:1.15;width:100%;
+    overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .squad-card small{display:block;font-size:11px;opacity:.85;line-height:1.25;width:100%;
+    overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   .squad-card.on{background:#ffe9a8;outline:3px solid #ff8a1f}
-  .squad-card .squad-pin{font-weight:800;color:#b35c00}
   .squad-count{font-size:19px;font-weight:800;color:#ffe9a8}
   .panel-head{display:flex;align-items:flex-start;gap:14px}
   .panel-head .grow{flex:1}
@@ -1011,7 +1022,7 @@
     body.is-touch .controls-editor-bar input[type=range]{width:48px}
     body.is-touch .controls-editor-bar output{min-width:32px}
     body.is-touch .controls-editor-bar .ghost-btn,
-    body.is-touch .controls-editor-bar .big-btn{min-height:36px;padding:6px 10px;font-size:12.5px}
+    body.is-touch .controls-editor-bar .big-btn{min-height:44px;padding:6px 10px;font-size:12.5px}
     body.is-touch .grab-prompt{width:min(520px,74vw);bottom:8px;padding:9px 13px 10px 17px}
     body.is-touch .intro-sub{font-size:14px;padding:5px 13px}
     body.is-touch .splash .name{font-size:min(36px,9dvh)}
@@ -1157,12 +1168,19 @@
     body.is-touch .shop-panel .item button:disabled{opacity:.55}
     /* ---- mesa de guerra: time e ordens rolam separados, fechar sempre visível ---- */
     body.is-touch .command-panel p{flex:0 0 auto;font-size:13.5px;line-height:1.35;margin:2px 0 6px;max-width:none}
-    body.is-touch .command-panel .command-presets{
-      flex:0 0 auto;flex-wrap:nowrap;margin:0 0 8px;gap:8px;justify-content:flex-start}
+    /* presets de estilo + botão de esquadrão compartilham uma fileira só,
+       pra sobrar altura de verdade pra lista de time/ordens (Caio, 2026-12-22:
+       "fica apertado"; duas fileiras empilhadas tomavam ~110px sozinhas) */
+    body.is-touch .command-panel .command-controls{
+      flex:0 0 auto;display:flex;flex-wrap:wrap;gap:8px;margin:0 0 4px}
+    body.is-touch .command-panel .command-controls .command-presets{
+      flex:1 1 250px;margin:0;gap:6px;min-width:240px}
+    body.is-touch .command-panel .command-controls .command-presets.squad-row{
+      flex:1 1 170px;min-width:150px}
     body.is-touch .command-panel .command-presets .ghost-btn{
-      flex:1 1 0;min-height:48px;padding:8px 10px;font-size:14.5px}
+      flex:1 1 0;min-height:48px;padding:8px 10px;font-size:14.5px;min-width:0}
     body.is-touch .command-panel .command-layout{
-      flex:1 1 auto;min-height:0;display:grid;gap:12px;
+      flex:1 1 0;min-height:0;display:grid;gap:12px;
       grid-template-columns:minmax(248px,34%) minmax(0,1fr);
       grid-template-rows:minmax(0,1fr)}
     body.is-touch .command-panel .command-team,body.is-touch .command-panel .command-orders{
@@ -1181,8 +1199,8 @@
     body.is-touch .command-panel .order-toggle b{font-size:14.5px}
     body.is-touch .command-panel .order-toggle small{font-size:13px;line-height:1.3}
     body.is-touch .command-panel .equip-btn{min-height:48px;padding:8px 14px;font-size:14.5px}
-    body.is-touch .command-panel .btn-row{flex:0 0 auto;margin-top:8px}
-    body.is-touch .command-panel .btn-row .big-btn{min-height:54px;width:100%;font-size:17px}
+    body.is-touch .command-panel .btn-row{flex:0 0 auto;margin-top:4px}
+    body.is-touch .command-panel .btn-row .big-btn{min-height:48px;width:100%;font-size:16px;padding:8px 16px}
     /* ---- mochila: Tony pequeno à esquerda, bolsos roláveis, placa fixa embaixo ---- */
     body.is-touch .bag-panel .bag-scene{
       flex:1 1 auto;min-height:0;display:grid;gap:10px;
@@ -1251,8 +1269,11 @@
     body.is-touch .panel .btn-row{position:sticky;bottom:-10px;z-index:3;
       background:inherit;padding:8px 0 10px;margin-top:8px;gap:8px;flex-wrap:wrap}
     body.is-touch .panel .btn-row button{min-height:52px;font-size:15.5px;padding:10px 16px}
-    body.is-touch .squad-grid{grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:8px}
-    body.is-touch .squad-card{min-height:64px}
+    body.is-touch .squad-grid{grid-template-columns:repeat(auto-fill,minmax(84px,1fr));gap:8px}
+    body.is-touch .squad-card{padding:6px 4px}
+    body.is-touch .squad-portrait,body.is-touch .squad-card canvas{width:56px;height:56px}
+    body.is-touch .squad-card b{font-size:12.5px}
+    body.is-touch .squad-card small{font-size:10.5px}
     body.is-touch .panel .vol-rows label{min-height:48px;font-size:14.5px}
     body.is-touch .panel .stats-row{gap:8px;margin:6px 0}
     /* mesa de guerra compacta: resumo e estilos não comem a tela */
@@ -1262,7 +1283,7 @@
     body.is-touch .command-panel .command-presets .ghost-btn{min-height:46px}
     body.is-touch .command-panel .command-presets .ghost-btn small{display:none}
     body.is-touch .command-panel #squadEditBtn{min-height:46px;font-size:14.5px;padding:8px 12px}
-    body.is-touch .command-panel .command-layout{min-height:110px}
+    body.is-touch .command-panel .command-layout{min-height:70px}
     body.is-touch .command-panel .command-resumo{display:none}
     body.is-touch .menu-panel h1{font-size:32px;margin:2px 0}
     body.is-touch .menu-panel>p:first-of-type{display:-webkit-box;-webkit-line-clamp:2;
@@ -3101,24 +3122,26 @@ function renderSquadPanel(){
   var n = squadPanelSel.length;
   var cards = todos.map(function(sv){
     var on = squadPanelSel.indexOf(sv.id) >= 0;
-    var spells = (sv.spells || []).filter(function(id){ return SPELLS[id]; })
-      .map(function(id){ return SPELLS[id].name; }).join(" + ");
     return '<button type="button" class="squad-card' + (on ? " on" : "") +
-      '" data-squad="' + sv.id + '" aria-pressed="' + on + '">' +
+      '" data-squad="' + sv.id + '" aria-pressed="' + on + '" title="' +
+      esc(sv.name) + " · Vida " + Math.ceil(sv.hp) + "/" + sv.maxHp + " · dano " + sv.dmg + '">' +
+      '<span class="squad-portrait">' +
       '<canvas width="112" height="112" data-squad-portrait="' + sv.id + '"></canvas>' +
-      "<span><b>" + (on ? '<span class="squad-pin">✓ NO ESQUADRÃO · </span>' : "") +
-      esc(sv.name) + (sv.boss ? " · CHEFE" : "") + "</b>" +
-      "<small>Vida " + Math.ceil(sv.hp) + "/" + sv.maxHp + " · dano " + sv.dmg +
-      (sv.weaponId && WEAPONS[sv.weaponId] ? " · " + esc(WEAPONS[sv.weaponId].name) : "") + "</small>" +
-      "<small>" + (spells ? "Magia: " + esc(spells) : "Sem magia equipada") +
-      "</small></span></button>";
+      (on ? '<span class="squad-check">✓</span>' : "") +
+      (sv.boss ? '<span class="squad-boss-tag">CHEFE</span>' : "") +
+      "</span>" +
+      "<b>" + esc(sv.name) + "</b>" +
+      "<small>Vida " + Math.ceil(sv.hp) + "/" + sv.maxHp + " · dano " + sv.dmg + "</small></button>";
   }).join("");
   showPanel(
     "<h2>Esquadrão da masmorra</h2>" +
-    "<p>Na masmorra vão no máximo <b>" + SQUAD_MAX + " servos por ida</b>, " +
-    "escolhidos a dedo. Teu exército tem <b>" + todos.length + "</b> — " +
-    "quem ficar de fora espera <b>guardado na base</b> (não morre, não some). " +
-    "A seleção fica salva pra próxima ida.</p>" +
+    (touchMode
+      ? "<p>Máx. <b>" + SQUAD_MAX + " servos</b> por ida · o resto fica " +
+        "guardado na base (não morre). Toca no ícone pra marcar.</p>"
+      : "<p>Na masmorra vão no máximo <b>" + SQUAD_MAX + " servos por ida</b>, " +
+        "escolhidos a dedo. Teu exército tem <b>" + todos.length + "</b> — " +
+        "quem ficar de fora espera <b>guardado na base</b> (não morre, não some). " +
+        "A seleção fica salva pra próxima ida.</p>") +
     '<p class="squad-count" id="squadCount">' + n + " / " + SQUAD_MAX +
     " escolhidos</p>" +
     '<div class="squad-grid">' + cards + "</div>" +
@@ -6010,6 +6033,7 @@ function openArmyCommand(selectedId, returnTo){
           "</span></div>" +
       '<p style="margin:8px 0 0">Começa por um <b>estilo pronto</b> ou marca as ordens ' +
         "uma a uma embaixo. Tocar num servo à esquerda abre as <b>exceções só dele</b>.</p>" +
+      '<div class="command-controls">' +
       '<div class="command-presets">' +
       [["guardiao","Guardião","Colados em você, te defendem e recuam pra não cair."],
        ["equilibrado","Equilibrado","Defendem, focam o forte e cercam. O padrão seguro."],
@@ -6020,10 +6044,13 @@ function openArmyCommand(selectedId, returnTo){
           '"><b>' + pr[1] + (presetAtual === pr[0] ? " ✓" : "") +
           "</b><small>" + pr[2] + "</small></button>";
       }).join("") + "</div>" +
-      '<div class="command-presets">' +
-      '<button class="ghost-btn" id="squadEditBtn">Esquadrão da masmorra: ' +
-      Math.min(noEsquadrao, SQUAD_MAX) + "/" + SQUAD_MAX +
-      " escolhidos de " + armySize() + " — tocar pra trocar quem vai</button></div>";
+      '<div class="command-presets squad-row">' +
+      '<button class="ghost-btn" id="squadEditBtn">' +
+      (touchMode
+        ? "Esquadrão: " + Math.min(noEsquadrao, SQUAD_MAX) + "/" + SQUAD_MAX + " — trocar"
+        : "Esquadrão da masmorra: " + Math.min(noEsquadrao, SQUAD_MAX) + "/" + SQUAD_MAX +
+          " escolhidos de " + armySize() + " — tocar pra trocar quem vai") +
+      "</button></div></div>";
     })() +
     '<div class="command-layout"><div class="command-team"><h3>Teu time (' +
       servants.length + ")</h3>" + teamHTML + fallenHTML + "</div>" +

@@ -7,6 +7,46 @@ mudança, não só o que foi feito.
 
 ---
 
+## 2026-12-22 (parte 39) — Polimento mobile: esquadrão em grade de ícones e Mesa de Guerra menos apertada
+
+Caio: "passe por cada mesa no lobby e veja a ui no mobile e deixe
+melhor, mas responsivo mais intuitivo". Revisão de forja, Mesa de
+Magias, Loja, Mochila, Mesa de Guerra, Esquadrão, pausa e editor de
+controles em landscape de celular (testado em 812×375, 568×320 e
+480×300).
+
+**Esquadrão da masmorra:** o Caio mandou um print da tela de seleção
+de campeão do League of Legends como referência. Trocado o card
+horizontal (retrato + duas linhas de texto, só ~2 cabiam por linha)
+por uma grade de ícones quadrados compacta — nome embaixo, check
+verde no canto quando escolhido, tag "CHEFE" nos servos-chefe. Cabe
+o dobro de servo na tela sem rolar.
+
+**Mesa de Guerra apertada demais em tela baixa:** em landscape de
+≤320-360px de altura, a lista de time/ordens (17 ordens ao todo)
+ficava espremida numa caixa de ~104px de altura, exigindo rolagem
+constante por um fio de conteúdo. Causa dupla: (1) o botão
+"Esquadrão da masmorra: X/Y..." quebrava em 2 linhas por ser comprido
+demais, e (2) `.command-layout` usava `flex:1 1 auto` — com
+flex-basis `auto`, o item sempre tenta ser do tamanho do seu conteúdo
+inteiro (potencialmente milhares de pixels), então o flexbox sempre
+encolhia ele até o mínimo travado em CSS, nunca "sobrando" espaço de
+verdade pra ele por mais que as fileiras de botão em cima encolhessem.
+Trocado pra `flex:1 1 0` (o padrão certo pra "preenche o que sobrar"),
+texto do botão de esquadrão encurtado em touch, e as duas fileiras de
+botão (estilo + esquadrão) viraram uma fileira só.
+Pegou uma regressão própria no caminho: a primeira tentativa de
+fileira única deixou "Guardião/Equilibrado/Agressivo" espremidos e
+ilegíveis (flex-basis `0` competindo com `auto` no mesmo container
+faz o item de basis `auto` roubar o espaço todo) — corrigido dando
+`min-width` e `flex-basis` explícitos pros dois grupos.
+
+**Editor de controles:** os botões "Restaurar padrão" e "CONCLUIR"
+tinham `min-height:36px` em touch — abaixo do mínimo de 44px
+recomendado pra alvo de toque, justo nos dois botões onde errar o
+toque custa caro (reseta o layout customizado ou fecha o editor sem
+querer). Subido pra 44px.
+
 ## 2026-12-22 (parte 38) — Segunda perda de progresso da mesma conta: causa diferente, proteção de verdade desta vez
 
 Caio: "Aconteceu de novo, Claude. O mesmo jogador perdeu tudo." A conta
