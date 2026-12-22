@@ -2,6 +2,8 @@
 /* Sincronização global <-> local (Caio, 2026-12-20): mesma conta entra
  * no local e o progresso vem; ganhar no local volta pro global; mudou
  * nos dois = conflito sem duplicar (vale o global, local arquivado). */
+const path = require('path');
+const Database = require('better-sqlite3');
 const { subirServidor, assert, pedir } = require('./ajuda');
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const G = 18141, L = 18142;
@@ -96,6 +98,37 @@ const perfil = ouro => ({ 'rpg-masmorras-conta-v1': JSON.stringify({ ouro }) });
       { session: autorizar.dados.token });
     assert(JSON.parse(depoisRegressao.dados.perfil['rpg-masmorras-conta-v1']).ouro === 500,
       'perfil grande continua intacto depois da recusa');
+
+    // buraco no arquivamento (achado 2026-12-22): PUT /api/sync/perfil só
+    // arquivava em `legados` quando o perfil ATUAL já estava no formato
+    // novo (perfilDaConta devolve null pro formato antigo do servidor) —
+    // conta que ainda guardava progresso em formato antigo perdia esse
+    // save pra sempre na primeira sincronização, sem nenhuma cópia.
+    const dbArquivo = path.join(global.dir, 'rpg.db');
+    const dbDireto = new Database(dbArquivo);
+    try {
+      dbDireto.prepare('UPDATE contas SET progresso = ? WHERE username_key = ?')
+        .run(JSON.stringify({ nivel: 7, ouro: 777 }), 'syncteste');
+    } finally { dbDireto.close(); }
+    const antesFormatoAntigo = await pedir(G, 'GET', '/api/sync/perfil',
+      { session: autorizar.dados.token });
+    assert(antesFormatoAntigo.dados.perfil === null,
+      'formato antigo não normaliza (perfilDaConta devolve null pra ele)');
+    const putSobreFormatoAntigo = await pedir(G, 'PUT', '/api/sync/perfil',
+      { session: autorizar.dados.token,
+        corpo: { perfil: perfil(42), baseHash: antesFormatoAntigo.dados.hash } });
+    assert(putSobreFormatoAntigo.status === 200,
+      'PUT sync aceita sobrescrever o formato antigo');
+    const dbConfere = new Database(dbArquivo, { readonly: true });
+    let legadoFormatoAntigo;
+    try {
+      legadoFormatoAntigo = dbConfere.prepare(
+        "SELECT perfil FROM legados WHERE token LIKE 'sync-perfil-sobrescrito:syncteste:%' " +
+        'ORDER BY token DESC LIMIT 1').get();
+    } finally { dbConfere.close(); }
+    assert(legadoFormatoAntigo, 'formato antigo foi arquivado em legados antes da sobrescrita');
+    assert(JSON.parse(legadoFormatoAntigo.perfil).ouro === 777,
+      'cópia arquivada é o progresso antigo de verdade (não um objeto vazio)');
 
     console.log('sincronizacao: tudo verde');
   } finally {

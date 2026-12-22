@@ -7,6 +7,36 @@ mudança, não só o que foi feito.
 
 ---
 
+## 2026-12-22 (parte 44) — Fecha buraco de arquivamento do PUT /api/sync/perfil (formato antigo)
+
+Revisão posterior ao PR #5 (parte 38) achou um buraco que sobrou na
+mesma rede de segurança: a checagem de arquivamento usava `perfilAtual`
+(`perfilDaConta(conta)`, que só devolve objeto pro formato NOVO do
+cliente — toda chave vira string). Se a conta ainda guardava progresso
+no formato ANTIGO do servidor em `contas.progresso`, `perfilDaConta`
+normalizava pra `null`, a condição `if (perfilAtual && typeof
+perfilAtual === 'object')` pulava o arquivamento, e a sobrescrita
+seguinte apagava esse save antigo sem nenhuma cópia em `legados` — a
+mesma categoria de perda que a parte 38 tinha fechado, só que por uma
+porta que ficou aberta.
+
+**Correção:** o `PUT /api/sync/perfil` agora reanalisa o valor BRUTO
+de `conta.progresso` (igual `resolverConflitoSync` já fazia, e igual o
+`PUT /api/perfil` já fazia pro caminho de migração) em vez do perfil
+normalizado, e arquiva sempre que for um objeto de verdade — formato
+novo ou antigo, não importa. `resolverConflitoSync` foi conferido e já
+seguia o padrão certo (arquiva `conta.progresso` bruto, sem gate nenhum
+de formato) — nada a mudar lá.
+
+Não mexe na trava de regressão catastrófica (<40% → 409) nem no resto
+do que a parte 38 já tinha corrigido. `test/sincronizacao.js` ganhou um
+teste de regressão: grava formato antigo direto no banco, confirma que
+`GET` não normaliza (`perfil: null`), faz o `PUT` por cima, e confere
+que `legados` guardou a cópia antes da sobrescrita com o conteúdo
+antigo intacto.
+
+PR aberto sem deploy — sobe pro ar quando o Caio decidir.
+
 ## 2026-12-22 (parte 43) — Duas ordens novas: Proteger um aliado do time e Evitar inimigos a todo custo
 
 **Proteger um aliado do time** (Caio: "adiciona nova ordem, proteger
