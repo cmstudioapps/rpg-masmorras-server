@@ -7,6 +7,30 @@ mudança, não só o que foi feito.
 
 ---
 
+## 2026-12-22 (parte 45) — Roda de ordens no toque: para de fechar sozinha, fica na tela pro jogador clicar
+
+Caio, testando no celular: "no mobile a roleta de ordens n segura na
+tela pro usuario clicar". Causa: o botão da roda (toque/clique do HUD)
+confirmava e fechava no MESMO toque que abria — um toque rápido sem
+arrastar abria e fechava a roda instantaneamente, sem dar tempo
+nenhum de mirar ou ver os gomos.
+
+Agora toque/clique funcionam em duas camadas, as duas válidas:
+1. **Toque simples no botão**: abre a roda e ela **fica na tela**
+   (nada fecha sozinho). Tocar depois em qualquer gomo confirma aquela
+   ordem na hora; tocar o centro cancela (ou confirma o gomo mirado,
+   se já tiver um mirado — mesma promessa do texto que aparece ali).
+2. **Apertar e arrastar até um gomo, soltando em cima** continua
+   funcionando (gesto clássico de roda de arma) — só conta como
+   "arrastou" quando o dedo se move mais de 14px do ponto onde tocou;
+   abaixo disso é toque simples e cai no caso 1.
+
+Teclado (segura a tecla, solta confirma) e controle (gira abre e mira,
+clique confirma — parte 42) não mudaram, só o caminho de toque/mouse
+precisava da correção. Na revisão do PR entrou um ajuste: tocar fora
+da roda cancela, e esse toque morre numa camada de captura em vez de
+vazar pros botões de toque/canvas por baixo com a roda ainda aberta.
+
 ## 2026-12-22 (parte 44) — Fecha buraco de arquivamento do PUT /api/sync/perfil (formato antigo)
 
 Revisão posterior ao PR #5 (parte 38) achou um buraco que sobrou na

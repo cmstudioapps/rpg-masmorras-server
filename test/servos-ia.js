@@ -56,4 +56,13 @@ assert(html.includes('} else if (evitandoInimigos){') &&
   html.includes('var fugaA = angTo(inimigoPerto, s);'),
   'movimento de fuga foge de quem estiver mais perto, sem lutar');
 
+/* Roda de ordens no toque (parte 45): fica na tela, toque fora cancela
+ * sem vazar pro jogo */
+assert(html.includes('if (arrastou) confirmOrdersWheel();'),
+  'soltar só confirma se arrastou — toque simples deixa a roda aberta');
+assert(html.includes('orders-wheel-catcher') &&
+  html.includes('catcherEl.addEventListener("pointerdown"') &&
+  html.includes('cancelOrdersWheel();\n  });'),
+  'toque fora da roda é capturado e cancela, sem vazar pros botões/canvas');
+
 console.log('servos-ia: distância não barra ordem agressiva, proteger aliado e evitar inimigos OK');
