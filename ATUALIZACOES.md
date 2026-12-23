@@ -27,7 +27,9 @@ Agora toque/clique funcionam em duas camadas, as duas válidas:
 
 Teclado (segura a tecla, solta confirma) e controle (gira abre e mira,
 clique confirma — parte 42) não mudaram, só o caminho de toque/mouse
-precisava da correção.
+precisava da correção. Na revisão do PR entrou um ajuste: tocar fora
+da roda cancela, e esse toque morre numa camada de captura em vez de
+vazar pros botões de toque/canvas por baixo com a roda ainda aberta.
 
 ## 2026-12-22 (parte 44) — Fecha buraco de arquivamento do PUT /api/sync/perfil (formato antigo)
 

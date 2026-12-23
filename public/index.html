@@ -330,6 +330,10 @@
      igual já se usa em ataque/poção/magia), ponteiro aponta pro gomo
      mirado e o centro mostra o nome por extenso. */
   .orders-wheel{position:absolute;inset:0;z-index:30;pointer-events:none}
+  /* camada que captura o toque FORA da roda (só no caminho toque/mouse,
+   * em que a roda fica na tela): sem ela o toque vazava pros botões de
+   * toque/canvas por baixo, com a roda ainda aberta por cima */
+  .orders-wheel-catcher{position:absolute;inset:0;pointer-events:auto}
   .orders-wheel[hidden]{display:none}
   /* fundo borra e escurece enquanto a roda tá aberta — obrigatório,
    * não é opção de acessibilidade (Caio, 2026-12-22): o disco precisa
@@ -6826,7 +6830,9 @@ function renderOrdersWheel(){
   var defs = ordersWheelDefs(), n = defs.length, radius = ordersWheelRadius;
   var cx = ordersWheelAnchor.x, cy = ordersWheelAnchor.y;
   var backdropR = radius + 60;
-  var html = '<div class="orders-wheel-backdrop" style="left:' + (cx - backdropR) +
+  var html = (ordersWheelSource === "touch"
+      ? '<div class="orders-wheel-catcher"></div>' : "") +
+    '<div class="orders-wheel-backdrop" style="left:' + (cx - backdropR) +
     "px;top:" + (cy - backdropR) + "px;width:" + backdropR * 2 + "px;height:" + backdropR * 2 + 'px"></div>' +
     '<div class="orders-wheel-ring" style="left:' + (cx - radius) + "px;top:" + (cy - radius) +
     "px;width:" + radius * 2 + "px;height:" + radius * 2 + 'px"></div>';
@@ -6871,6 +6877,12 @@ function renderOrdersWheel(){
       esc(ORDERS_WHEEL_SHORT[o.id] || o.label) + "</div>";
   }).join("");
   wrap.innerHTML = html;
+  var catcherEl = wrap.querySelector(".orders-wheel-catcher");
+  if (catcherEl) catcherEl.addEventListener("pointerdown", function(e){
+    /* toque fora da roda cancela — e morre aqui, sem vazar pro jogo */
+    e.preventDefault(); e.stopPropagation();
+    cancelOrdersWheel();
+  });
   wrap.querySelectorAll("[data-ows-idx]").forEach(function(elx){
     elx.addEventListener("pointerdown", function(e){
       e.preventDefault(); e.stopPropagation();
